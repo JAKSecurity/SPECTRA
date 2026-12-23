@@ -19,11 +19,11 @@
 | 002 | openai_blog source regressed to 0 items in 2026-06 (was ~929) | Delivered | P2 | C3 | Y |
 | 003 | cisa_alerts source returned 0 items in 2026-07 (regression; 30/mo Apr-Jun) | Delivered | P2 | C3 | Y |
 | 004 | congress_gov returns bills but keyword/date filters not applied (relevance) | Delivered | P2 | C3 | Y |
-| 201 | Congress.gov resolutions link to the bill URL path instead of the resolution path | Open | P3 | C3 | Y |
+| 201 | Congress.gov resolutions link to the bill URL path instead of the resolution path | Delivered | P3 | C3 | Y |
 | 200 | Restore SPECTRA after post-Claude automation cutover omission | Delivered | P1 | C4 | Y |
 | 202 | Close out frequent capture for short feeds (ADR 0002): timer verified, held branch removed, diagram regenerated | Delivered | P2 | C3 | Y |
 
-_The Codex-native monthly automation is active and produces review artifacts; external delivery remains approval-gated. Source-health detection works (warnings fire). Feed-repair tickets 001-004 delivered (003 and 004 on 2026-10-26, live-verified). Frequent capture (ADR 0002) runs Tuesday and Friday from a workstation user timer since 2026-11-09. Open: 201 (resolution links)._
+_The Codex-native monthly automation is active and produces review artifacts; external delivery remains approval-gated. Source-health detection works (warnings fire). Feed-repair tickets 001-004 delivered (003 and 004 on 2026-10-26, live-verified). Frequent capture (ADR 0002) runs Tuesday and Friday from a workstation user timer since 2026-11-09. Ticket 201 (resolution links) delivered 2026-12-22, checked against the addresses Congress.gov's API publishes. No open tickets._
 
 ## Historical detail (pre-canonicalization)
 

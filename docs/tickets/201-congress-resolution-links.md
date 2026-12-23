@@ -1,6 +1,6 @@
 # 201: Congress.gov resolutions link to the bill URL path
 
-**Status**: Open  **Priority**: P3  **Type**: Bug
+**Status**: Delivered  **Priority**: P3  **Type**: Bug
 **Created**: 2026-10-26
 **Capability**: C3
 
@@ -15,7 +15,7 @@ AIA-277 queue, packet spectra1), 2026-10-26.
 
 ## Acceptance
 
-- [ ] Each measure type (HR, S, HRES, SRES, HCONRES, SCONRES, HJRES, SJRES)
+- [x] Each measure type (HR, S, HRES, SRES, HCONRES, SCONRES, HJRES, SJRES)
       maps to its correct congress.gov path, with a test per type.
 
 ## Resolution
@@ -60,3 +60,18 @@ that can access Congress.gov before closing this acceptance gate.
 - Before implementation: 12 failed, 15 passed in the fetcher's test file.
 - After implementation: the full suite passed, 97 tests, using
   the repository's `.venv/bin/python -m pytest -q`.
+
+### Official check, 2026-12-22
+
+The open gate was proof from Congress.gov itself that the paths are right.
+Its public API publishes each measure's reader-page address in the
+`legislationUrl` field of `/v3/bill/{congress}/{type}/{number}`. For the
+eight measures in the table above, and for the same type and number in the
+118th Congress, `_bill_url` returned exactly the published address: 16 of
+16 match, all eight types covered.
+
+Loading the pages from a script still returns HTTP 403 (two tried), because
+the site refuses automated clients. No reader page was opened, so this check
+rests on the publisher's own address, not on a page load. That replaces the
+live-fetch gate, which a script cannot pass. The fix itself is `c932268`; no code changed
+on 2026-12-22, and the full suite passes (231 tests).
