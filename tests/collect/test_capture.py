@@ -294,6 +294,25 @@ def test_quiet_feed_that_still_reaches_the_window_start_is_not_a_gap(tmp_path):
     ) == []
 
 
+def test_cut_off_capture_does_not_prove_the_start_of_the_month(tmp_path):
+    from src.collect.history import capture_coverage
+
+    cut_off = snapshot('2026-12-05T11:00:00+00:00', True, a='2026-12-03')
+    cut_off['problems'] = ['page 1 is malformed or cut off']
+    (tmp_path / 'short_capture_0.json').write_text(json.dumps(cut_off))
+    later = snapshot('2026-12-08T11:00:00+00:00', False, a='2026-12-03', b='2026-12-07')
+    assert capture_coverage(tmp_path, 'short', later, '2026-12-01', '2027-01-01') == {
+        'window_start_reached': False, 'gaps': []}
+
+
+def test_rerun_after_the_month_was_covered_is_not_a_gap(tmp_path):
+    assert gaps_between(
+        tmp_path,
+        snapshot('2027-01-02T11:00:00+00:00', True, a='2026-12-31'),
+        snapshot('2027-01-08T11:00:00+00:00', False),
+    ) == []
+
+
 def test_interrupted_monthly_save_keeps_the_earlier_file(tmp_path):
     from src.collect.fetchers.base import FetchResult
     from src.collect.fetchers.rss import RSSFetcher

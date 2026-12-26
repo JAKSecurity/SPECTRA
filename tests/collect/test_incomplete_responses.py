@@ -106,14 +106,28 @@ def test_entries_without_ids_that_share_a_link_both_reach_preparation(tmp_path):
     assert [item["title"] for item in prepped] == ["First notice", "Second notice"]
 
 
-def test_congress_error_body_on_a_later_page_fails_the_source(tmp_path):
+def test_congress_error_body_fails_first_and_is_partial_later(tmp_path):
     first = json.loads((FIXTURES / "congress-page-1.json").read_text())
-    with patch("src.collect.fetchers.congress_gov.requests.get",
-               side_effect=[reply(first), reply({"error": "Service unavailable"})]):
-        results, _ = collect(tmp_path, {"congress_gov": {
-            "type": "congress_gov", "api_key": "synthetic-test-placeholder"}})
-    assert results[0]["status"] == "error"
+    source = {"congress_gov": {"type": "congress_gov", "api_key": "synthetic-test-placeholder"}}
+    error = reply({"error": "Service unavailable"})
+    with patch("src.collect.fetchers.congress_gov.requests.get", side_effect=[error]):
+        results, _ = collect(tmp_path, source)
     assert results[0]["error"] == "congress_gov response has no bill list"
+    with patch("src.collect.fetchers.congress_gov.requests.get", side_effect=[reply(first), error]):
+        results, health = collect(tmp_path, source)
+    assert results[0]["status"] == "partial"
+    assert "congress_gov: partial coverage; page 2 has no bill list" in health["warnings"]
+
+
+def test_congress_short_of_its_own_count_is_partial(tmp_path):
+    bill = dict(congress=119, type="HR", number="1", title="Cybersecurity Act",
+                latestAction=dict(actionDate="2026-10-08", text="Introduced"))
+    with patch("src.collect.fetchers.congress_gov.requests.get",
+               return_value=reply(dict(bills=[bill], pagination=dict(count=2)))):
+        results, health = collect(tmp_path, {"congress_gov": {
+            "type": "congress_gov", "api_key": "synthetic-test-placeholder"}})
+    assert (results[0]["status"], results[0]["items"]) == ("partial", 1)
+    assert "congress_gov: partial coverage; received 1 of 2 bills" in health["warnings"]
 
 
 def federal_register(tmp_path, *pages):
@@ -146,3 +160,35 @@ def test_shortened_kev_catalog_is_partial_and_a_missing_one_fails(tmp_path):
         with patch("src.collect.fetchers.cisa_kev.requests.get", return_value=reply(body)):
             results, _ = collect(tmp_path, {"kev": {"type": "cisa_kev"}})
         assert results[0]["status"] == status
+
+
+def test_kev_repeated_and_undated_rows(tmp_path):
+    entry = dict(cveID="CVE-2026-1", dateAdded="2026-10-05")
+    for extra, reason in ((entry, "catalog holds 1 of 2 entries"),
+                          (dict(cveID="CVE-2026-2"), "1 catalog entries have no date and were left out")):
+        with patch("src.collect.fetchers.cisa_kev.requests.get",
+                   return_value=reply(dict(count=2, vulnerabilities=[entry, extra]))):
+            results, _ = collect(tmp_path, {"kev": {"type": "cisa_kev"}})
+        assert results[0]["items"] == 1
+        assert results[0]["problems"] == [reason]
+
+
+def test_federal_register_later_page_keeps_the_first(tmp_path):
+    doc = dict(document_number="1", title="T", publication_date="2026-10-05", html_url="https://example.test/1")
+    first = dict(count=2, results=[doc], next_page_url="https://example.test/2")
+    for second, reason in (({"error": "busy"}, "page 2 has no result list"),
+                           (dict(count=2, results=[doc]), "received 1 of 2 documents")):
+        results, _ = federal_register(tmp_path, first, second)
+        assert (results[0]["status"], results[0]["items"]) == ("partial", 1)
+        assert results[0]["problems"] == [reason]
+
+
+def test_rss_1_date_and_link_after_a_redirect(tmp_path):
+    body = """<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+        xmlns="http://purl.org/rss/1.0/" xmlns:dc="http://purl.org/dc/elements/1.1/">
+        <item rdf:about="a"><title>A</title><link>../article/42</link>
+        <dc:date>2026-10-15T12:00:00Z</dc:date></item></rdf:RDF>"""
+    with patch(RSS_GET, return_value=page(body, "https://new.test/news/feed.xml")):
+        results, _ = collect(tmp_path, {"feed": FEED})
+    saved = json.loads(Path(results[0]["file"]).read_text())["items"]
+    assert [(i["published"], i["url"]) for i in saved] == [("2026-10-15", "https://new.test/article/42")]

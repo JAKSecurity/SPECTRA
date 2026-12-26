@@ -191,3 +191,26 @@ class TestNothingApprovedIsLost:
             monkeypatch, tmp_path)
         assert texts[0] == "Zero-day in Ce\u0161tina \u2265 5 \u65e5"
         assert "no glyph for '\u65e5' (U+65E5)" in capsys.readouterr().out
+
+    def test_several_links_on_a_line_and_links_in_text(self, monkeypatch, tmp_path):
+        texts, story = story_text(
+            "# T\n\n## Threats & Incidents\n\n### Story\n"
+            "*Source: [A](https://a.test/x_(1)) and [B](https://b.test/?p=1&q=2)*\n\n"
+            "See **[Docket](https://c.test/a\u2011b)**.\n", monkeypatch, tmp_path)
+        assert texts[1:3] == ["Source: A and B", "See Docket."]
+        markup = " ".join(f.text for f in story if isinstance(f, Paragraph))
+        for address in ("https://a.test/x_(1)", "https://b.test/?p=1&amp;q=2", "https://c.test/a\u2011b"):
+            assert f'<link href="{address}">' in markup
+
+    def test_raised_digit_is_not_flattened(self, monkeypatch, tmp_path, capsys):
+        texts, _ = story_text("# T\n\n## Threats & Incidents\n\n### 10\u2074 systems\n\nBody.\n",
+                              monkeypatch, tmp_path)
+        assert texts[0] == "10\u2074 systems"
+        assert "U+2074" in capsys.readouterr().out
+
+    def test_cover_note_and_section_limit_note(self, monkeypatch, tmp_path):
+        texts, _ = story_text(
+            "# T\n\nCoverage note: verified through October 31.\n\n---\n\n## Threats & Incidents\n\n"
+            "*Showing top 20 of 21 items by relevance.*\n\n### Story\n\nBody.\n", monkeypatch, tmp_path)
+        assert texts[:3] == ["Coverage note: verified through October 31.",
+                             "Showing top 20 of 21 items by relevance.", "Story"]

@@ -50,7 +50,9 @@ AI-generated monthly cybersecurity policy digest for DoD/federal practitioners.
 
 When `_health.json` marks a source `partial`, the issue says so plainly: one
 short "Source coverage" sentence in the Executive Summary naming those sources
-and saying their feeds did not reach back to the start of the month. Web
+and saying their feeds did not reach back to the start of the month, or, when the
+health warning gives another reason (entries missed between captures, a cut-off
+or incomplete answer), that reason in plain words. Web
 research may still fill content gaps, but the note stays. Options considered:
 `docs/plans/2026-10-29-short-feed-options.md`.
 

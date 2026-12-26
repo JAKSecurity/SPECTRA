@@ -103,6 +103,7 @@ class CongressGovFetcher(BaseFetcher):
         bills = []
         seen = set()
         pages_fetched = 0
+        problems = []
         window_start_reached = None
         for page in range(max_pages):
             try:
@@ -129,6 +130,9 @@ class CongressGovFetcher(BaseFetcher):
                 raise RuntimeError("congress_gov returned invalid JSON") from None
             # WHY: an error body served with HTTP 200 looked like an empty last page.
             if not isinstance(data, dict) or not isinstance(data.get("bills"), list):
+                if pages_fetched:  # Keep the good pages; say the rest is missing.
+                    problems.append(f"page {page + 1} has no bill list")
+                    break
                 raise RuntimeError("congress_gov response has no bill list")
             pages_fetched += 1
             for bill in data["bills"]:
@@ -148,7 +152,10 @@ class CongressGovFetcher(BaseFetcher):
                     bills.append(bill)
             # Do not follow the supplied URL: it can contain an API key. Build our
             # own offsets with header authentication and exhaust the update window.
-            if not data.get("pagination", {}).get("next"):
+            pagination = data.get("pagination", {})
+            if not pagination.get("next"):
+                if isinstance(pagination.get("count"), int) and len(seen) < pagination["count"]:
+                    problems.append(f"received {len(seen)} of {pagination['count']} bills")
                 break
         else:
             raise RuntimeError("congress_gov page limit reached; report window incomplete")
@@ -200,4 +207,5 @@ class CongressGovFetcher(BaseFetcher):
             # A remaining next page at the cap still raises above; no result returns.
             page_cap_reached=False,
             window_start_reached=window_start_reached,
+            problems=problems,
         )

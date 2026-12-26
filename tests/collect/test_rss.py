@@ -48,7 +48,7 @@ class TestRSSFetcher:
             "start_date": "2026-10-01",
             "end_date": "2026-11-01",
         })
-        response = MagicMock()
+        response = MagicMock(url="https://example.test/feed")
         response.content = fixture.read_bytes()
         with patch("src.collect.fetchers.rss.requests.get", return_value=response):
             result = fetcher.fetch()
@@ -80,7 +80,7 @@ class TestRSSFetcher:
         xml = f"""<rss version="2.0"><channel><item>
             <title>No identifier</title><link>https://example.com/article</link>
             {guid}</item></channel></rss>"""
-        response = MagicMock()
+        response = MagicMock(url="https://example.test/feed")
         response.content = xml.encode()
         with patch("src.collect.fetchers.rss.requests.get", return_value=response):
             result = RSSFetcher("test", {"url": "https://example.com/feed"}).fetch()
@@ -89,7 +89,7 @@ class TestRSSFetcher:
         assert result.items[0].url == "https://example.com/article"
 
     def test_feed_id_is_not_used_as_reader_url(self):
-        response = MagicMock()
+        response = MagicMock(url="https://example.test/feed")
         response.content = b"""<rss version="2.0"><channel><item>
             <title>No reader link</title><guid isPermaLink="false">entry-98</guid>
             </item></channel></rss>"""

@@ -39,21 +39,26 @@ class FederalRegisterFetcher(BaseFetcher):
         seen = set()
         pages_fetched = 0
         page_cap_reached = False
-        received = 0
+        received = set()
         problems = []
         for _ in range(MAX_PAGES):
             resp = requests.get(url, params=params, timeout=30)
             resp.raise_for_status()
             data = resp.json()
-            pages_fetched += 1
-
+            if not isinstance(data, dict):
+                data = {}
             results = data.get("results")
             if not isinstance(results, list):
                 # A search without matches may leave the list out, but then says count 0.
                 if data.get("count") != 0:
+                    if pages_fetched:  # Keep the good pages; say the rest is missing.
+                        problems.append(f"page {pages_fetched + 1} has no result list")
+                        break
                     raise RuntimeError("Federal Register response has no result list")
                 results = []
-            received += len(results)
+            pages_fetched += 1
+            # WHY: count distinct documents; a repeat on a later page can hide a missing one.
+            received |= {doc.get("document_number") or doc.get("html_url") for doc in results}
             for doc in results:
                 published = doc.get("publication_date") or ""
                 if published and (published < (self.config.get("start_date") or "")
@@ -81,8 +86,8 @@ class FederalRegisterFetcher(BaseFetcher):
 
             url = data.get("next_page_url")
             if not url:
-                if isinstance(data.get("count"), int) and received < data["count"]:
-                    problems.append(f"received {received} of {data['count']} documents")
+                if isinstance(data.get("count"), int) and len(received) < data["count"]:
+                    problems.append(f"received {len(received)} of {data['count']} documents")
                 break
             # The API continuation URL already carries the original query parameters.
             params = None

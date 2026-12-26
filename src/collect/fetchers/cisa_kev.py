@@ -28,16 +28,24 @@ class CISAKEVFetcher(BaseFetcher):
         if not isinstance(catalog, list):
             raise RuntimeError("CISA KEV response has no vulnerability list")
         problems = []
-        if isinstance(data.get("count"), int) and len(catalog) < data["count"]:
-            problems.append(f"catalog holds {len(catalog)} of {data['count']} entries")
+        distinct = {vuln.get("cveID") for vuln in catalog}
+        if isinstance(data.get("count"), int) and len(distinct) < data["count"]:
+            problems.append(f"catalog holds {len(distinct)} of {data['count']} entries")
+        undated = sum(not vuln.get("dateAdded") for vuln in catalog)
+        if undated:
+            problems.append(f"{undated} catalog entries have no date and were left out")
+        seen = set()
         for vuln in catalog:
-            date_added = vuln.get("dateAdded", "")
+            date_added = vuln.get("dateAdded") or ""
             if date_added < cutoff:
                 continue
             if end_date and date_added >= end_date:
                 continue
 
             cve_id = vuln.get("cveID", "")
+            if cve_id in seen:
+                continue
+            seen.add(cve_id)
             item_id = hashlib.sha256(cve_id.encode()).hexdigest()[:16]
             vendor = vuln.get("vendorProject", "")
             product = vuln.get("product", "")

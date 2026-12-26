@@ -154,9 +154,14 @@ def _drawable(text: str) -> str:
             continue
         if unicodedata.category(char) == "Cf":
             continue  # Zero-width marks have no ink.
-        close = "-" if unicodedata.category(char) == "Pd" else "".join(
-            part for part in unicodedata.normalize("NFKD", char)
-            if not unicodedata.combining(part))
+        # A raised digit or a fraction would read as another number: 10\u2074 as 104.
+        if unicodedata.decomposition(char).startswith(("<super>", "<fraction>")):
+            close = ""
+        elif unicodedata.category(char) == "Pd":
+            close = "-"
+        else:
+            close = "".join(part for part in unicodedata.normalize("NFKD", char)
+                            if not unicodedata.combining(part))
         if close and all(_has_glyph(part) for part in close):
             drawn.append(close)
         else:
@@ -165,14 +170,27 @@ def _drawable(text: str) -> str:
     return "".join(drawn)
 
 
+# A markdown link whose address may hold one level of parentheses.
+_LINK = re.compile(r"\[([^\[\]]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)")
+
+
 def _clean_for_reportlab(text: str) -> str:
-    """Escape XML special chars and convert markdown bold to reportlab tags."""
-    text = _drawable(_fix_encoding(text))
+    """Escape XML special chars and convert markdown bold and links to reportlab tags."""
+    addresses = []
+
+    def hold(match):
+        # Keep the address out of the glyph swaps; the marks count as white space.
+        addresses.append(match.group(2))
+        return f"\x1c{len(addresses) - 1}\x1d{match.group(1)}\x1e"
+
+    text = _drawable(_LINK.sub(hold, _fix_encoding(text)))
     text = text.replace("&", "&amp;")
     text = text.replace("<", "&lt;")
     text = text.replace(">", "&gt;")
     text = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", text)
-    return text
+    text = re.sub(r"\x1c(\d+)\x1d",
+                  lambda m: f'<link href="{escape(addresses[int(m.group(1))], quote=True)}">', text)
+    return text.replace("\x1e", "</link>")
 
 
 def _add_body_line(body: list, line: str) -> None:
@@ -198,6 +216,7 @@ def parse_markdown(md_text: str) -> dict:
     title = ""
     subtitle = ""
     blurb = ""
+    cover = []
     sections = []
     current_section = None
     current_items = []
@@ -214,10 +233,6 @@ def parse_markdown(md_text: str) -> dict:
 
         elif line.startswith("A monthly digest of"):
             blurb = line
-
-        elif line.startswith("*Showing top"):
-            # Section note — skip, handled by item count
-            pass
 
         elif line.startswith("## "):
             if current_section is not None:
@@ -240,7 +255,7 @@ def parse_markdown(md_text: str) -> dict:
                 if next_line.startswith("*Source:"):
                     # Greedy to the last ")": report URLs can contain parentheses.
                     match = re.search(r"\[(.+?)\]\((.+)\)", next_line)
-                    if match:
+                    if match and next_line.count("](") == 1:
                         item["source_line"] = match.group(1)
                         item["source_url"] = match.group(2)
                     else:
@@ -258,14 +273,18 @@ def parse_markdown(md_text: str) -> dict:
                 if line:
                     current_items.append({"body": []})
             if current_items and "title" not in current_items[-1]:
-                _add_body_line(current_items[-1]["body"], line)
+                note = line.startswith("*Showing top")  # The draft lists the best 20 only.
+                _add_body_line(current_items[-1]["body"], line.strip("*") if note else line)
+
+        elif line != "---":
+            _add_body_line(cover, line)  # A cover note, such as source coverage.
 
         i += 1
 
     if current_section is not None:
         sections.append({"title": current_section, "items": current_items})
 
-    return {"title": title, "subtitle": subtitle, "blurb": blurb, "sections": sections}
+    return {"title": title, "subtitle": subtitle, "blurb": blurb, "cover": cover, "sections": sections}
 
 
 def _build_styles():
@@ -402,6 +421,7 @@ def render_pdf(md_text: str, output_path: str) -> str:
         banner_title, banner_subtitle, banner_blurb
     ))
     story.append(Spacer(1, 16))
+    story.extend(_body_flowables(parsed["cover"], st["body"], st["bullet"]))
 
     # Sections
     for section in parsed["sections"]:

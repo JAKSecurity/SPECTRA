@@ -39,7 +39,8 @@ class _FeedparserProxy:
         # requests follows redirects and bounds network waits; parse the response body.
         response = requests.get(url_or_string, headers={"User-Agent": USER_AGENT}, timeout=30)
         response.raise_for_status()
-        return _feedparser.parse(response.content)
+        # Relative links resolve against the address after any redirect.
+        return _feedparser.parse(response.content, response_headers={"content-location": response.url})
 
 
 feedparser = _FeedparserProxy()
@@ -86,8 +87,8 @@ class RSSFetcher(BaseFetcher):
                 published = ""
                 if hasattr(entry, "published_parsed") and entry.published_parsed:
                     published = datetime(*entry.published_parsed[:6]).strftime("%Y-%m-%d")
-                elif str(getattr(feed, "version", "")).startswith("atom") and entry.get("updated_parsed"):
-                    # WHY: Atom only. Dark Reading's RSS puts an event's date in "updated".
+                elif str(getattr(feed, "version", "")).startswith(("atom", "rss10")) and entry.get("updated_parsed"):
+                    # WHY: Atom, and RSS 1.0 (dc:date), only. Dark Reading's RSS 2.0 puts an event's date in "updated".
                     published = datetime(*entry.updated_parsed[:6]).strftime("%Y-%m-%d")
                 dates.append(published)
                 if start_date and published:

@@ -33,7 +33,11 @@ def capture_coverage(month_dir, source, current, start, end):
         return None
     snapshots.append(current)
     snapshots.sort(key=snapshot_time)
-    reached = any(s.get("window_start_reached") is True for s in snapshots)
+    # WHY: a cut-off page may show the oldest entries and still miss some in between.
+    def complete(snapshot):
+        return snapshot.get("window_start_reached") is True and not snapshot.get("problems")
+
+    reached = any(complete(s) for s in snapshots)
     ledger_path = Path(month_dir) / "_captures.json"
     ledger = json.loads(ledger_path.read_text()) if ledger_path.exists() else {}
     # A later edit/backfill cannot erase an already observed rollover.
@@ -47,14 +51,16 @@ def capture_coverage(month_dir, source, current, start, end):
         # WHY: compare entries, not dates. Two snapshots can meet on one busy day
         # and share nothing (CISA, 2026-12-15). A snapshot that reaches back past
         # the window start still holds the whole month, so it cannot hide a loss.
-        if (previous is not None and snapshot.get("window_start_reached") is not True
+        if (previous is not None and not complete(snapshot)
                 and not entries & previous["entries"]):
             gap = {"after": previous["newest"],
                    "before": min((day for _, day in entries), default=end)}
             if gap not in gaps:
                 gaps.append(gap)
+        fetched = datetime.fromtimestamp(snapshot_time(snapshot), timezone.utc).date().isoformat()
+        if entries and fetched >= end:
+            break  # The month was over: a rerun later on cannot lose any of its entries.
         if entries or previous is None:
-            fetched = datetime.fromtimestamp(snapshot_time(snapshot), timezone.utc).date().isoformat()
             previous = {"entries": entries,
                         "newest": max((day for _, day in entries), default=max(start, fetched))}
     return {"window_start_reached": reached, "gaps": gaps}

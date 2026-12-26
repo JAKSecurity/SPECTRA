@@ -90,6 +90,7 @@ one fetch attempt per source and writes no collection or report files.
 
 Collection writes `_health.json` in the issue month's source directory with per-source `pages_fetched`, `page_cap_reached`, and `window_start_reached` (true after seeing a dated entry strictly before the window start, a server-bounded publication-date query, or a complete catalog download; null means unknown). Federal Register counts parsed result pages and reports its ten-page cap when a next page remains. CISA Known Exploited Vulnerabilities (KEV) is one complete catalog download (one page, no cap). Congress.gov counts parsed bill pages; its server bounds apply to updates, so the action-date boundary stays unknown unless an older action is observed. Congress.gov retains its existing error on a page cap with more results, rather than returning partial items.
 Source status is `ok` when no coverage shortfall is reported, `partial` when the page cap was reached or the window start was not reached, `unavailable` when Congress.gov has no readable key (item count null, not zero), or `error` when collection raises; `ok` with unknown coverage does not certify a complete month.
+A source is also `partial` when its answer was incomplete: a page that is malformed, cut off or not a feed, or fewer distinct records than the publisher's own count. `problems` lists the reasons and the warnings repeat them. If the first page is unusable the source is an `error`; if a later page is, the good pages are kept. `notes` holds remarks that are not coverage gaps, such as entries without a publication date that were left out.
 Existing summary totals retain successful collections, including partial sources and their items, while separate `partial` and `unavailable` counts and warnings expose coverage gaps; unavailable sources are excluded from empty-source and item totals.
 
 ### Twice-weekly Short-feed Capture
@@ -112,9 +113,13 @@ Capture writes `_captures.json` with each source's aggregate boundary and dated
 rollover gaps (retained once observed), and `_health.json` for the capture command's selected sources.
 Monthly collection replaces health with the full source list. Raw snapshots
 retain their own boundary evidence. For sources with capture snapshots, health
-is `ok` only if a snapshot reached before the window start and no dated rollover
+is `ok` only if an undamaged snapshot reached before the window start and no rollover
 gap exists across consecutive successful snapshots, including the final monthly
 fetch. Otherwise it is `partial`; warnings name gap dates. Errors remain errors.
+A gap is reported when a snapshot no longer reaches the window start and shares
+no entry (same identity and date) with the one before it, so both can hold the
+same busy day and still have lost entries between them. Snapshots taken after
+the month was covered to its end cannot add a gap.
 Counts in health and the checker describe the current fetch, while preparation
 merges retained items. Empty/undated snapshots cannot establish overlap; this
 check detects observed rollovers, not proof of every publisher article.

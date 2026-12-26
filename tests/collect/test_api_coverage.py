@@ -41,7 +41,7 @@ def test_federal_register_coverage_and_unchanged_items(tmp_path, pages, more):
     doc = dict(document_number="doc-1", title="<b>Cyber policy</b>",
                html_url="https://example.test/doc", publication_date="2026-10-12",
                abstract="<p>Policy summary.</p>")
-    responses = [reply(dict(results=[doc], count=pages + int(more),
+    responses = [reply(dict(results=[doc], count=1 + int(more),
         next_page_url="https://example.test/next" if i < pages - 1 or more else None))
         for i in range(pages)]
     with patch("src.collect.fetchers.federal_register.requests.get", side_effect=responses) as get:
