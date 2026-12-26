@@ -76,7 +76,7 @@ class TestRSSFetcher:
 
     @pytest.mark.parametrize("guid", ["", "<guid isPermaLink='false'></guid>",
                                       "<guid isPermaLink='false'>   </guid>"])
-    def test_missing_feed_id_hashes_link(self, guid):
+    def test_missing_feed_id_hashes_link_title_and_date(self, guid):
         xml = f"""<rss version="2.0"><channel><item>
             <title>No identifier</title><link>https://example.com/article</link>
             {guid}</item></channel></rss>"""
@@ -85,7 +85,7 @@ class TestRSSFetcher:
         with patch("src.collect.fetchers.rss.requests.get", return_value=response):
             result = RSSFetcher("test", {"url": "https://example.com/feed"}).fetch()
         assert result.items[0].id == hashlib.sha256(
-            b"https://example.com/article").hexdigest()[:16]
+            b"https://example.com/article\nNo identifier\n").hexdigest()[:16]
         assert result.items[0].url == "https://example.com/article"
 
     def test_feed_id_is_not_used_as_reader_url(self):

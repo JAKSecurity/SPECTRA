@@ -3,7 +3,8 @@ import logging
 import re
 from datetime import datetime, timezone
 from html import unescape
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
+from xml.sax import SAXException
 
 import requests
 import feedparser as _feedparser
@@ -58,6 +59,8 @@ class RSSFetcher(BaseFetcher):
         pages_fetched = 0
         page_cap_reached = False
         window_start_reached = None
+        problems = []
+        undated = 0
         for page in range(1, max_pages + 1):
             try:
                 feed = feedparser.parse(url if page == 1 else _page_url(url, page))
@@ -65,6 +68,15 @@ class RSSFetcher(BaseFetcher):
                 if paged and page > 1 and exc.response is not None and exc.response.status_code == 404:
                     break
                 raise
+            # WHY: an error page or cut-off feed served with HTTP 200 parses into few or
+            # no entries without an exception, and looked like a quiet month.
+            if getattr(feed, "version", None) == "":
+                if page == 1:
+                    raise ValueError("response is not an RSS or Atom feed")
+                problems.append(f"page {page} is not a feed")
+                break
+            if isinstance(getattr(feed, "bozo_exception", None), SAXException):
+                problems.append(f"page {page} is malformed or cut off")
             # Count parsed pages, including an empty terminal page, but not a 404.
             pages_fetched += 1
             if not feed.entries:
@@ -74,14 +86,19 @@ class RSSFetcher(BaseFetcher):
                 published = ""
                 if hasattr(entry, "published_parsed") and entry.published_parsed:
                     published = datetime(*entry.published_parsed[:6]).strftime("%Y-%m-%d")
+                elif str(getattr(feed, "version", "")).startswith("atom") and entry.get("updated_parsed"):
+                    # WHY: Atom only. Dark Reading's RSS puts an event's date in "updated".
+                    published = datetime(*entry.updated_parsed[:6]).strftime("%Y-%m-%d")
                 dates.append(published)
                 if start_date and published:
                     window_start_reached = bool(window_start_reached or published < start_date)
+                if (start_date or end_date) and not published:
+                    undated += 1
                 if start_date and (not published or published < start_date):
                     continue
                 if end_date and (not published or published >= end_date):
                     continue
-                item = self._item(entry, published, category_hint)
+                item = self._item(entry, published, category_hint, url)
                 if paged and item.id in seen:
                     continue
                 seen.add(item.id)
@@ -101,13 +118,20 @@ class RSSFetcher(BaseFetcher):
             pages_fetched=pages_fetched,
             page_cap_reached=page_cap_reached,
             window_start_reached=window_start_reached,
+            problems=problems,
+            notes=([f"{undated} entries without a publication date left out"] if undated else []),
         )
 
     @staticmethod
-    def _item(entry, published: str, category_hint: str) -> FetchedItem:
+    def _item(entry, published: str, category_hint: str, base_url: str) -> FetchedItem:
         link = entry.get("link", "")
+        if link:
+            link = urljoin(base_url, link)
         # WHY: landing pages can host distinct entries; feed IDs are not reader URLs.
-        identity = (entry.get("id") or "").strip() or (entry.get("guid") or "").strip() or link
+        identity = (entry.get("id") or "").strip() or (entry.get("guid") or "").strip()
+        if not identity:
+            # Without a feed ID, a shared link alone would merge distinct entries.
+            identity = "\n".join((link, _strip_html(entry.get("title", "")), published))
         item_id = hashlib.sha256(identity.encode()).hexdigest()[:16]
 
         return FetchedItem(

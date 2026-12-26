@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import List
 import json
@@ -37,6 +37,10 @@ class FetchResult:
     page_cap_reached: bool | None = None
     # None means no comparable dated entry/window, or coverage is not reported.
     window_start_reached: bool | None = None
+    # Evidence that the response was incomplete; any entry makes the source partial.
+    problems: List[str] = field(default_factory=list)
+    # Worth a health warning, but not a coverage gap.
+    notes: List[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {
@@ -47,6 +51,8 @@ class FetchResult:
             "pages_fetched": self.pages_fetched,
             "page_cap_reached": self.page_cap_reached,
             "window_start_reached": self.window_start_reached,
+            **({"problems": self.problems} if self.problems else {}),
+            **({"notes": self.notes} if self.notes else {}),
         }
 
 

@@ -61,7 +61,7 @@ def main():
                 total_items += count
                 status = (
                     "partial" if result.status == "partial" or result.page_cap_reached
-                    or result.window_start_reached is False
+                    or result.window_start_reached is False or result.problems
                     else "ok" if count else "zero"
                 )
                 detail = status
@@ -76,10 +76,13 @@ def main():
                     )
                     if coverage is not None:
                         status = ("ok" if coverage["window_start_reached"] and not coverage["gaps"]
+                                  and not result.problems
                                   else "partial")
                         detail = status
                         if coverage["gaps"]:
                             detail += "; " + gap_warning(coverage["gaps"])
+                # Built from counts and page numbers only, never from fetched text.
+                detail = "; ".join([detail, *result.problems, *result.notes])
         except Exception as error:
             # Print only the exception class; never expose request internals.
             status = "failed"

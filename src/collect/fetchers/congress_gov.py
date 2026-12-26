@@ -127,8 +127,11 @@ class CongressGovFetcher(BaseFetcher):
                 data = resp.json()
             except ValueError:
                 raise RuntimeError("congress_gov returned invalid JSON") from None
+            # WHY: an error body served with HTTP 200 looked like an empty last page.
+            if not isinstance(data, dict) or not isinstance(data.get("bills"), list):
+                raise RuntimeError("congress_gov response has no bill list")
             pages_fetched += 1
-            for bill in data.get("bills", []):
+            for bill in data["bills"]:
                 # Update bounds do not bound action dates; only an observed older
                 # action proves this boundary (even on a nonmatching bill).
                 action_date = bill.get("latestAction", {}).get("actionDate", "")

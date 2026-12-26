@@ -51,7 +51,7 @@ def test_federal_register_coverage_and_unchanged_items(tmp_path, pages, more):
     assert get.call_count == pages
     params = get.call_args_list[0].kwargs["params"]
     assert params["conditions[publication_date][gte]"] == "2026-10-01"
-    assert params["conditions[publication_date][lt]"] == "2026-11-01"
+    assert params["conditions[publication_date][lte]"] == "2026-10-31"
 
 
 @pytest.mark.parametrize("empty", [False, True])

@@ -91,7 +91,7 @@ class TestFederalRegisterFetcher:
 
         params = mock_get.call_args.kwargs["params"]
         assert params["conditions[publication_date][gte]"] == "2026-03-01"
-        assert params["conditions[publication_date][lt]"] == "2026-04-01"
+        assert params["conditions[publication_date][lte]"] == "2026-03-31"
 
     def test_generates_stable_ids(self):
         config = {"search_term": "cybersecurity", "category_hint": "policy"}
@@ -116,13 +116,13 @@ class TestFederalRegisterFetcher:
 
     def test_collects_two_pages(self):
         fetcher = FederalRegisterFetcher("federal_register", {
-            "start_date": "2026-03-01", "end_date": "2026-04-01",
+            "start_date": "2026-03-01", "end_date": "2026-04-02",
         })
         next_url = (
             "https://www.federalregister.gov/api/v1/documents.json?"
             "conditions%5Bterm%5D=cybersecurity&"
             "conditions%5Bpublication_date%5D%5Bgte%5D=2026-03-01&"
-            "conditions%5Bpublication_date%5D%5Blt%5D=2026-04-01&"
+            "conditions%5Bpublication_date%5D%5Blte%5D=2026-04-01&"
             "per_page=50&order=newest&fields%5B%5D=title&"
             "fields%5B%5D=abstract&fields%5B%5D=html_url&"
             "fields%5B%5D=publication_date&fields%5B%5D=document_number&"

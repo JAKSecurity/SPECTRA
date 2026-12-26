@@ -1,6 +1,6 @@
 import hashlib
 import logging
-from datetime import datetime, timezone, timedelta
+from datetime import date, datetime, timezone, timedelta
 
 import requests
 
@@ -27,7 +27,10 @@ class FederalRegisterFetcher(BaseFetcher):
         params = {
             "conditions[term]": search_term,
             "conditions[publication_date][gte]": since,
-            **({"conditions[publication_date][lt]": before} if before else {}),
+            # WHY: the API has no "lt" and ignores it without an error; the 2026-11
+            # issue took in six documents from after its window.
+            **({"conditions[publication_date][lte]":
+                (date.fromisoformat(before) - timedelta(days=1)).isoformat()} if before else {}),
             "per_page": 50,
             "order": "newest",
             "fields[]": ["title", "abstract", "html_url", "publication_date", "document_number", "type"],
@@ -36,13 +39,26 @@ class FederalRegisterFetcher(BaseFetcher):
         seen = set()
         pages_fetched = 0
         page_cap_reached = False
+        received = 0
+        problems = []
         for _ in range(MAX_PAGES):
             resp = requests.get(url, params=params, timeout=30)
             resp.raise_for_status()
             data = resp.json()
             pages_fetched += 1
 
-            for doc in data.get("results", []):
+            results = data.get("results")
+            if not isinstance(results, list):
+                # A search without matches may leave the list out, but then says count 0.
+                if data.get("count") != 0:
+                    raise RuntimeError("Federal Register response has no result list")
+                results = []
+            received += len(results)
+            for doc in results:
+                published = doc.get("publication_date") or ""
+                if published and (published < (self.config.get("start_date") or "")
+                                  or (before and published >= before)):
+                    continue
                 document_number = doc.get("document_number")
                 if document_number is not None:
                     if document_number in seen:
@@ -65,6 +81,8 @@ class FederalRegisterFetcher(BaseFetcher):
 
             url = data.get("next_page_url")
             if not url:
+                if isinstance(data.get("count"), int) and received < data["count"]:
+                    problems.append(f"received {received} of {data['count']} documents")
                 break
             # The API continuation URL already carries the original query parameters.
             params = None
@@ -84,4 +102,5 @@ class FederalRegisterFetcher(BaseFetcher):
             page_cap_reached=page_cap_reached,
             # Publication-date query bounds cover the requested window server-side.
             window_start_reached=True,
+            problems=problems,
         )

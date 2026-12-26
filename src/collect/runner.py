@@ -85,7 +85,7 @@ def run_collect(
                 time.sleep(1)
             status = result.status
             if status == "ok" and (
-                result.page_cap_reached or result.window_start_reached is False
+                result.page_cap_reached or result.window_start_reached is False or result.problems
             ):
                 status = "partial"
             result.status = status
@@ -95,7 +95,8 @@ def run_collect(
             if source_config.get("capture") and status in ("ok", "partial"):
                 coverage = capture_coverage(month_dir, name, result.to_dict(), start_date, end_date)
                 if coverage is not None:
-                    status = "ok" if coverage["window_start_reached"] and not coverage["gaps"] else "partial"
+                    status = ("ok" if coverage["window_start_reached"] and not coverage["gaps"]
+                              and not result.problems else "partial")
                     record_coverage(month_dir, name, coverage)
                     if coverage["gaps"]:
                         print(f"WARNING {name}: {gap_warning(coverage['gaps'])}")
@@ -110,6 +111,8 @@ def run_collect(
                     "window_start_reached": (coverage["window_start_reached"] if coverage is not None
                                              else result.window_start_reached),
                     **({"gaps": coverage["gaps"]} if coverage is not None else {}),
+                    **({"problems": result.problems} if result.problems else {}),
+                    **({"notes": result.notes} if result.notes else {}),
                 }
             )
         except Exception as e:
@@ -172,9 +175,15 @@ def _write_health_report(
         ]
     if partial:
         report["warnings"] = report.get("warnings", []) + [
-            (f"{r['source']}: partial coverage; {gap_warning(r['gaps'])}" if r.get("gaps") else
-             f"{r['source']}: partial coverage (page cap reached or window start not reached)")
+            f"{r['source']}: partial coverage" + (
+                "; " + "; ".join(details) if (details := [
+                    *([gap_warning(r["gaps"])] if r.get("gaps") else []), *r.get("problems", [])
+                ]) else " (page cap reached or window start not reached)")
             for r in partial
+        ]
+    if any(r.get("notes") for r in ok):
+        report["warnings"] = report.get("warnings", []) + [
+            f"{r['source']}: {note}" for r in ok for note in r.get("notes", [])
         ]
     if unavailable:
         report["warnings"] = report.get("warnings", []) + [

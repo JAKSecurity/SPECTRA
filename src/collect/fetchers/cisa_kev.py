@@ -24,7 +24,13 @@ class CISAKEVFetcher(BaseFetcher):
         data = resp.json()
 
         items = []
-        for vuln in data.get("vulnerabilities", []):
+        catalog = data.get("vulnerabilities")
+        if not isinstance(catalog, list):
+            raise RuntimeError("CISA KEV response has no vulnerability list")
+        problems = []
+        if isinstance(data.get("count"), int) and len(catalog) < data["count"]:
+            problems.append(f"catalog holds {len(catalog)} of {data['count']} entries")
+        for vuln in catalog:
             date_added = vuln.get("dateAdded", "")
             if date_added < cutoff:
                 continue
@@ -60,4 +66,5 @@ class CISAKEVFetcher(BaseFetcher):
             page_cap_reached=False,
             # One parsed full-catalog download covers the window before local filtering.
             window_start_reached=True,
+            problems=problems,
         )
