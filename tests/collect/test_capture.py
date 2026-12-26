@@ -1,4 +1,5 @@
 """Offline capture, retention, preparation and cumulative-health regressions."""
+import hashlib
 import importlib.util
 import json
 import sys
@@ -210,7 +211,8 @@ def test_observed_gap_is_not_erased_by_later_backfill(config, tmp_path):
     for path in folder.glob('short_capture_*.json'):
         snapshot = json.loads(path.read_text())
         if snapshot['fetched_at'].startswith('2026-11-08'):
-            snapshot['items'][0]['published'] = '2026-11-03'
+            snapshot['items'][0].update(
+                id=hashlib.sha256(b'story-2026-11-03').hexdigest()[:16], published='2026-11-03')
             path.write_text(json.dumps(snapshot))
     entry = capture(config, tmp_path, '2026-11-07', '2026-11-09',
                     fetched_at='2026-11-10T06:00:00+00:00')[0]
@@ -243,3 +245,68 @@ def test_monthly_without_captures_ignores_unrelated_broken_snapshot(config, tmp_
     assert short['window_start_reached'] is True
     assert not (folder / '_captures.json').exists()
     assert broken.read_text() == '{'
+
+
+def snapshot(fetched_at, reached, **entries):
+    return {'source': 'short', 'fetched_at': fetched_at, 'capture': True, 'status': 'ok',
+            'window_start_reached': reached,
+            'items': [{'id': key, 'published': day} for key, day in entries.items()]}
+
+
+def gaps_between(tmp_path, *snapshots):
+    from src.collect.history import capture_coverage
+
+    for number, earlier in enumerate(snapshots[:-1]):
+        (tmp_path / f'short_capture_{number}.json').write_text(json.dumps(earlier))
+    return capture_coverage(tmp_path, 'short', snapshots[-1], '2026-12-01', '2027-01-01')['gaps']
+
+
+def test_rollover_within_one_busy_day_is_a_gap(tmp_path):
+    assert gaps_between(
+        tmp_path,
+        snapshot('2026-12-15T23:00:00+00:00', True, a='2026-12-14', b='2026-12-15'),
+        snapshot('2026-12-18T11:00:00+00:00', False, c='2026-12-15', d='2026-12-17'),
+    ) == [{'after': '2026-12-15', 'before': '2026-12-15'}]
+
+
+def test_rollover_after_an_empty_first_capture_is_a_gap(tmp_path):
+    assert gaps_between(
+        tmp_path,
+        snapshot('2026-12-01T11:00:00+00:00', True),
+        snapshot('2026-12-04T11:00:00+00:00', False, a='2026-12-03'),
+    ) == [{'after': '2026-12-01', 'before': '2026-12-03'}]
+
+
+def test_final_fetch_that_only_holds_the_next_month_is_a_gap(tmp_path):
+    assert gaps_between(
+        tmp_path,
+        snapshot('2026-12-29T11:00:00+00:00', True, a='2026-12-28'),
+        snapshot('2027-01-09T11:00:00+00:00', False),
+    ) == [{'after': '2026-12-28', 'before': '2027-01-01'}]
+
+
+def test_quiet_feed_that_still_reaches_the_window_start_is_not_a_gap(tmp_path):
+    assert gaps_between(
+        tmp_path,
+        snapshot('2026-12-04T11:00:00+00:00', True, a='2026-12-03'),
+        snapshot('2026-12-06T11:00:00+00:00', None),
+        snapshot('2026-12-08T11:00:00+00:00', True, b='2026-12-07'),
+    ) == []
+
+
+def test_interrupted_monthly_save_keeps_the_earlier_file(tmp_path):
+    from src.collect.fetchers.base import FetchResult
+    from src.collect.fetchers.rss import RSSFetcher
+
+    fetcher = RSSFetcher('monthly', {})
+    path = Path(fetcher.save(FetchResult('monthly', '2026-12-01T05:00:00Z', []), str(tmp_path)))
+    before = path.read_bytes()
+
+    def interrupted(_, f, **__):
+        f.write('{')
+        raise OSError('synthetic write interruption')
+
+    with patch('src.collect.fetchers.base.json.dump', side_effect=interrupted):
+        with pytest.raises(OSError):
+            fetcher.save(FetchResult('monthly', '2026-12-01T06:00:00Z', []), str(tmp_path))
+    assert path.read_bytes() == before

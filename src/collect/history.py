@@ -1,6 +1,6 @@
 """Shared, read-only coverage assessment for retained source snapshots."""
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 
@@ -40,16 +40,23 @@ def capture_coverage(month_dir, source, current, start, end):
     gaps = list(ledger.get(source, {}).get("gaps", []))
     previous = None
     for snapshot in snapshots:
-        dates = [item["published"] for item in snapshot["items"]
-                 if start <= item.get("published", "") < end]
-        if not dates:
-            continue
-        oldest, newest = min(dates), max(dates)
-        if previous and oldest > previous:
-            gap = {"after": previous, "before": oldest}
+        entries = {(item.get("id"), item["published"]) for item in snapshot["items"]
+                   if start <= item.get("published", "") < end}
+        if not entries and snapshot.get("window_start_reached") is None:
+            continue  # No dated entry at all: this fetch proves nothing.
+        # WHY: compare entries, not dates. Two snapshots can meet on one busy day
+        # and share nothing (CISA, 2026-12-15). A snapshot that reaches back past
+        # the window start still holds the whole month, so it cannot hide a loss.
+        if (previous is not None and snapshot.get("window_start_reached") is not True
+                and not entries & previous["entries"]):
+            gap = {"after": previous["newest"],
+                   "before": min((day for _, day in entries), default=end)}
             if gap not in gaps:
                 gaps.append(gap)
-        previous = newest
+        if entries or previous is None:
+            fetched = datetime.fromtimestamp(snapshot_time(snapshot), timezone.utc).date().isoformat()
+            previous = {"entries": entries,
+                        "newest": max((day for _, day in entries), default=max(start, fetched))}
     return {"window_start_reached": reached, "gaps": gaps}
 
 

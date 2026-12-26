@@ -76,6 +76,10 @@ class BaseFetcher(ABC):
         date_stamp = datetime.now(timezone.utc).strftime("%Y%m%d")
         filename = f"{self.name}_{date_stamp}.json"
         filepath = os.path.join(output_dir, filename)
-        with open(filepath, "w") as f:
+        # WHY: a half-written file here stopped preparation and broke the health of
+        # every captured source, so publish only complete JSON (ticket 203).
+        temporary = f"{filepath}.tmp"
+        with open(temporary, "w") as f:
             json.dump(result.to_dict(), f, indent=2)
+        os.replace(temporary, filepath)
         return filepath

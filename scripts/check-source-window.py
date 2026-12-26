@@ -69,7 +69,7 @@ def main():
                     # Avoid serializing fetcher content into checker output.
                     current = {"fetched_at": result.fetched_at,
                                "window_start_reached": result.window_start_reached,
-                               "items": [{"published": i.published} for i in result.items]}
+                               "items": [{"id": i.id, "published": i.published} for i in result.items]}
                     coverage = capture_coverage(
                         args.source_dir or root / "data/sources" / args.report_month,
                         name, current, start, end,

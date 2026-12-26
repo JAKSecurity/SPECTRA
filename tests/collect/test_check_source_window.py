@@ -23,7 +23,7 @@ def checker(monkeypatch):
 
 
 def result(*dates):
-    return FetchResult("test", "2026-10-29", [SimpleNamespace(published=value) for value in dates])
+    return FetchResult("test", "2026-10-29", [SimpleNamespace(id=value, published=value) for value in dates])
 
 
 def test_all_enabled_sources_in_config_order(checker, monkeypatch, capsys):
