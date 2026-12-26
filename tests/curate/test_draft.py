@@ -1,3 +1,5 @@
+import pytest
+
 from src.curate.draft import assemble_draft, MAX_ITEMS_PER_SECTION
 
 
@@ -117,3 +119,9 @@ class TestAssembleDraft:
         # Should only have MAX_ITEMS_PER_SECTION items rendered
         assert md.count("### Threat Item") == MAX_ITEMS_PER_SECTION
         assert f"Showing top {MAX_ITEMS_PER_SECTION} of 30 items" in md
+
+    def test_unknown_section_is_refused_by_name(self):
+        items = [{"title": "Kept", "section": "policy", "summary": "S.", "relevance": 5},
+                 {"title": "Would vanish", "section": "publication", "summary": "S.", "relevance": 5}]
+        with pytest.raises(ValueError, match="'Would vanish': 'publication'"):
+            assemble_draft(items, month_label="APRIL 2026")

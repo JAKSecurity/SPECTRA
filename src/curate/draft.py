@@ -63,6 +63,15 @@ def assemble_draft(curated_items: list, month_label: str = None) -> str:
     if month_label is None:
         month_label = datetime.now(timezone.utc).strftime("%B %Y").upper()
 
+    # WHY: an item under any other key used to vanish from the draft without a word.
+    # The collector's own hints ("news", "publication") are easy to copy by mistake.
+    unknown = [f"{item.get('title', '(untitled)')!r}: {item.get('section')!r}"
+               for item in curated_items if item.get("section") not in SECTION_TITLES]
+    if unknown:
+        raise ValueError(
+            f"curated items need one of these sections: {', '.join(SECTION_ORDER)}. "
+            f"Unknown: {'; '.join(unknown)}")
+
     # Group by section
     sections = defaultdict(list)
     for item in curated_items:

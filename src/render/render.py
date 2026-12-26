@@ -1,5 +1,6 @@
 import re
 import sys
+import unicodedata
 from html import escape
 from pathlib import Path
 
@@ -7,6 +8,7 @@ from reportlab.lib.colors import HexColor, white
 from reportlab.lib.pagesizes import letter
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import inch
+from reportlab.pdfbase import pdfmetrics
 from reportlab.platypus import (
     Flowable,
     HRFlowable,
@@ -127,14 +129,67 @@ def _fix_encoding(text: str) -> str:
     return text
 
 
+def _has_glyph(char: str) -> bool:
+    """Whether Helvetica, or the symbol fonts reportlab falls back to, can draw it."""
+    font = pdfmetrics.getFont("Helvetica")
+    for candidate in [font, *font.substitutionFonts]:
+        try:
+            char.encode(candidate.encName)
+            return True
+        except UnicodeError:
+            continue
+    return False
+
+
+def _drawable(text: str) -> str:
+    """Swap characters the PDF fonts lack for close ones they have.
+
+    WHY: a missing glyph prints as a black square and nothing else says so. The
+    non-breaking hyphen (U+2011) is in the feeds every month.
+    """
+    drawn = []
+    for char in text:
+        if char.isspace() or _has_glyph(char):
+            drawn.append(char)
+            continue
+        if unicodedata.category(char) == "Cf":
+            continue  # Zero-width marks have no ink.
+        close = "-" if unicodedata.category(char) == "Pd" else "".join(
+            part for part in unicodedata.normalize("NFKD", char)
+            if not unicodedata.combining(part))
+        if close and all(_has_glyph(part) for part in close):
+            drawn.append(close)
+        else:
+            print(f"WARNING no glyph for {char!r} (U+{ord(char):04X}); it prints as a square")
+            drawn.append(char)
+    return "".join(drawn)
+
+
 def _clean_for_reportlab(text: str) -> str:
     """Escape XML special chars and convert markdown bold to reportlab tags."""
-    text = _fix_encoding(text)
+    text = _drawable(_fix_encoding(text))
     text = text.replace("&", "&amp;")
     text = text.replace("<", "&lt;")
     text = text.replace(">", "&gt;")
     text = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", text)
     return text
+
+
+def _add_body_line(body: list, line: str) -> None:
+    """Append a markdown line to ordered [kind, text] blocks ("text" or "bullet").
+
+    A blank line ends the current block; other lines continue it.
+    """
+    bullet = re.match(r"\s*[-*+] +(.+)", line)
+    if bullet:
+        body.append(["bullet", bullet.group(1)])
+    elif not line.strip():
+        if body and body[-1][1]:
+            body.append(["text", ""])
+    elif body:
+        body[-1][1] = f"{body[-1][1]} {line.strip()}".strip()
+    else:
+        body.append(["text", line.strip()])
 
 
 def parse_markdown(md_text: str) -> dict:
@@ -173,7 +228,7 @@ def parse_markdown(md_text: str) -> dict:
             current_items = []
 
         elif line.startswith("### "):
-            item = {"title": line[4:], "source_line": "", "source_url": "", "summary": ""}
+            item = {"title": line[4:], "source_line": "", "source_url": "", "summary": "", "body": []}
             i += 1
             while i < len(lines):
                 next_line = lines[i].rstrip()
@@ -183,22 +238,27 @@ def parse_markdown(md_text: str) -> dict:
                 if next_line == "---":
                     break
                 if next_line.startswith("*Source:"):
-                    match = re.search(r"\[(.+?)\]\((.+?)\)", next_line)
+                    # Greedy to the last ")": report URLs can contain parentheses.
+                    match = re.search(r"\[(.+?)\]\((.+)\)", next_line)
                     if match:
                         item["source_line"] = match.group(1)
                         item["source_url"] = match.group(2)
                     else:
                         item["source_line"] = next_line.strip("*")
-                elif next_line and not next_line.startswith("-"):
-                    if item["summary"]:
-                        item["summary"] += " " + next_line
-                    else:
-                        item["summary"] = next_line
+                else:
+                    _add_body_line(item["body"], next_line)
                 i += 1
+            item["summary"] = " ".join(text for _, text in item["body"] if text)
             current_items.append(item)
 
-        elif line.startswith("- ") and current_section == "Executive Summary":
-            current_items.append({"bullet": line[2:]})
+        elif current_section is not None and line != "---":
+            # WHY: text outside a "###" story, such as the "Source coverage"
+            # sentence, was approved in the draft and missing from the PDF.
+            if not current_items or "body" not in current_items[-1] or "title" in current_items[-1]:
+                if line:
+                    current_items.append({"body": []})
+            if current_items and "title" not in current_items[-1]:
+                _add_body_line(current_items[-1]["body"], line)
 
         i += 1
 
@@ -290,6 +350,11 @@ def _build_styles():
     }
 
 
+def _body_flowables(body: list, text_style, bullet_style) -> list:
+    return [Paragraph(_clean_for_reportlab(text), bullet_style if kind == "bullet" else text_style)
+            for kind, text in body if text]
+
+
 def _page_footer(canvas, doc):
     """Draw page number footer on each page."""
     canvas.saveState()
@@ -352,9 +417,8 @@ def render_pdf(md_text: str, output_path: str) -> str:
         story.append(Spacer(1, 8))
 
         for item in section["items"]:
-            if "bullet" in item:
-                text = _clean_for_reportlab(item["bullet"])
-                story.append(Paragraph(text, st["bullet"]))
+            if "title" not in item:
+                story.extend(_body_flowables(item["body"], st["body"], st["bullet"]))
             else:
                 title_style = (
                     st["conference_item_title"]
@@ -387,12 +451,7 @@ def render_pdf(md_text: str, output_path: str) -> str:
                             source_style,
                         )
                     )
-                if item.get("summary"):
-                    item_flowables.append(
-                        Paragraph(
-                            _clean_for_reportlab(item["summary"]), body_style
-                        )
-                    )
+                item_flowables.extend(_body_flowables(item["body"], body_style, st["bullet"]))
                 # Keep a story heading attached to its source and summary so a
                 # page break cannot leave an orphaned title at the page bottom.
                 story.append(KeepTogether(item_flowables))

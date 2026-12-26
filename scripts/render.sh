@@ -17,7 +17,8 @@ fi
 
 if [ -z "$OUTPUT_PDF" ]; then
     mkdir -p output
-    OUTPUT_PDF="output/$(date -u +%Y-%m)-SPECTRA.pdf"
+    # Name the PDF after its draft, so rendering an older issue cannot replace this month's.
+    OUTPUT_PDF="output/$(basename "$DRAFT_MD" .md).pdf"
 fi
 
 if [ ! -f "$DRAFT_MD" ]; then
