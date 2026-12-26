@@ -1,0 +1,84 @@
+# 203: Outside review: lost, misread or undisclosed source data
+
+**Status**: In Progress  **Priority**: P1  **Type**: Bug
+**Created**: 2026-12-26
+**Capability**: C3
+**Waiting on**: Jeff's go-ahead to merge branch `reset/CXS`; check 2026-12-29
+
+## Summary
+
+Codex (`gpt-6.2-sol`, read-only) reviewed the capture and health code, the
+fetchers, and the draft and PDF steps, then took a second look at the fixes.
+Every finding that was fixed was first reproduced. The fixes are on branch
+`reset/CXS`, four commits, 263 tests passing. They are not merged: the capture
+timer (Tuesday and Friday 06:00) and the monthly automation run straight from
+this checkout, so a merge to `main` is live at once.
+
+Replies, unchanged: `docs/reviews/2026-12-26-203-codex-part1-capture.md`,
+`-part2-fetchers.md`, `-part3-draft-and-pdf.md`, `-part4-second-look.md`.
+
+## Fixed on the branch
+
+- **Capture gaps.** Two captures that meet on one busy day but share no entry
+  now count as a gap; dates alone hid it. Also an empty first capture, a final
+  fetch holding only next month, and a cut-off capture that seemed to reach the
+  start of the month. Quiet feeds and late reruns no longer raise false gaps.
+- **Incomplete answers.** Error pages, cut-off feeds, missing lists and counts
+  that do not add up now make a source `partial` or `error` instead of `ok`.
+- **Federal Register window.** The API ignores the "before" filter SPECTRA
+  sent, so documents from after the month came in: 50 in the August source
+  folder, 13 in September, 6 in November. The filter is now one it obeys, with
+  a local check behind it.
+- **Feeds.** Atom entries with only an updated date, RSS 1.0 dates, relative
+  links, and distinct entries without a feed ID.
+- **Torn files.** The monthly save is atomic, like the captures.
+- **Draft.** An item with an unknown section stops the draft and is named; it
+  used to vanish.
+- **PDF.** Plain sentences, lists, separate paragraphs, cover notes, links with
+  parentheses, several links on a line and links in text all survive. Missing
+  characters are replaced safely or reported.
+- **Older issues.** `scripts/render.sh` and `scripts/curate-draft.sh` take the
+  month from the draft, so an older issue cannot overwrite this month's PDF or
+  carry its date.
+
+## Checked
+
+- New tests cover the fixes and fail on the code before them (one is only a guard).
+- The five kept issues, rendered again, hold the same words as the published
+  PDFs (the first three also gain the repository line added since).
+- The live read-only check for the January issue ran on 2026-12-26. Congress.gov
+  failed on some tries with site errors and then worked: 4 items, 20 pages.
+
+## Declined, with reasons
+
+- *A timer run that catches up after month end files under the next issue*: the
+  monthly run on the 1st fetches the same feeds, and any loss is reported.
+- *Overlapping runs can drop a recorded gap*: the next assessment finds it again.
+- *`_captures.json` omits a failed attempt*: `_health.json` records it.
+- *A pinned entry can hide a gap*: no pin or out-of-order entry in 38
+  consecutive capture pairs; the stricter rule would report a false gap whenever
+  a publisher withdraws its newest story.
+- *An entry re-dated by its publisher can look like a gap*: a new date moves it
+  to the top of the feed, so it proves nothing about what lay between.
+- *Second date filter in preparation*: fixed at the fetch; only Federal Register
+  ever saved records outside the window.
+- *Only the best 20 items of a section are printed*: deliberate; the PDF now
+  shows the note that says so.
+- *Entries without a readable date in a feed*: left out with a note, because
+  Dark Reading always carries one undated event advert.
+- *Same headline, link and day but no feed ID; feeds that declare their own
+  entities; drafts with non-standard file names*: none occur in SPECTRA.
+
+## Open
+
+- [ ] Merge `reset/CXS`, best before Tuesday 2026-12-29 06:00 and in any case
+      before the January issue is collected on 2027-01-01 (about 05:00 UTC).
+- [ ] January's issue must disclose a real CISA gap: entries between 2026-12-14
+      and 2026-12-15 rolled off its 30-entry feed between two captures.
+- `google_ai_blog` keeps 20 entries and reached back only to 2026-12-03, so
+  January will mark it `partial`. Capturing it twice a week would fix that.
+- Congress.gov gets one attempt per run. A site error then costs the month's
+  legislation, visibly; it did fail intermittently on 2026-12-26.
+- Text in scripts the PDF fonts lack (Japanese, for one) prints as squares, now
+  with a warning.
+- Problems seen in an earlier capture are not repeated in the final health file.
