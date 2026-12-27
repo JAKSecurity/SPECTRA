@@ -3,14 +3,48 @@
 **Status**: In Progress  **Priority**: P1  **Type**: Bug
 **Created**: 2026-12-26
 **Capability**: C3
-**Waiting on**: Jeff's go-ahead to merge branch `reset/CXS`; check 2026-12-29
+**Waiting on**: Jeff's go-ahead to merge branch `claude/203-ready`; check 2026-12-29
+
+## For Jeff: what a yes changes (2026-12-27)
+
+**What you would approve.** One branch, `claude/203-ready`, holding every fix below plus the later ones. The capture timer
+(Tuesday and Friday 06:00) and the monthly run use this folder directly, so the merge is live at once. It sends nothing and
+changes no published issue. After it, SPECTRA says when a source answered only in part, retries Congress.gov three times
+within a hard three-minute limit, captures the Google AI blog twice a week, and stops the draft instead of silently dropping an item.
+
+**If it is not merged before December 31.** The January issue is collected about midnight Eastern that night by the old code.
+It would still be produced, and it would still report the known CISA gap of December 14 to 15. But one Congress.gov site
+error, as seen on December 26, loses the month's legislation. A cut-off feed can pass as complete, and an item with an
+unknown section vanishes from the draft. Merging before Tuesday, December 29, 06:00 also gets one Google AI blog capture
+before month end. The blog will be marked partial either way, because its feed no longer reaches back to December 1.
+
+**Risk of merging.** New code runs unattended a few days later. All 292 tests pass, and a dry January run on made-up data
+gave the right window, sources and warnings. Real December captures, replayed from a copy, gave the same result as today's code.
+
+**Merge step**, from `/home/jak3676/src/JAKSecurity/SPECTRA` on a clean `main`:
+
+```bash
+git fetch && git merge --ff-only origin/main && git merge --no-ff origin/claude/203-ready -m "203: merge the outside review fixes" && git push
+```
+
+**Way back**, if that merge is still the latest commit (otherwise put its commit ID in place of `HEAD`):
+
+```bash
+git revert --no-edit -m 1 HEAD && git push
+```
+
+Merge and way back were both rehearsed in a throwaway copy; the way back restored `main` exactly, and the old code could
+still collect into a folder the new code had written.
+
+**One harmless oddity.** The first capture after the merge writes its health report to `_capture_health.json`, because the
+December 25 report lacks the new mark. The monthly run writes the normal `_health.json` again.
 
 ## Summary
 
 Codex (`gpt-6.2-sol`, read-only) reviewed the capture and health code, the
 fetchers, and the draft and PDF steps, then took a second look at the fixes.
 Every finding that was fixed was first reproduced. The fixes are on branch
-`reset/CXS`, four commits, 263 tests passing. They are not merged: the capture
+`reset/CXS`, four commits, now part of `claude/203-ready`. They are not merged: the capture
 timer (Tuesday and Friday 06:00) and the monthly automation run straight from
 this checkout, so a merge to `main` is live at once.
 
@@ -71,14 +105,23 @@ Replies, unchanged: `docs/reviews/2026-12-26-203-codex-part1-capture.md`,
 
 ## Open
 
-- [ ] Merge `reset/CXS`, best before Tuesday 2026-12-29 06:00 and in any case
+- [ ] Merge `claude/203-ready` (steps at the top), best before Tuesday 2026-12-29 06:00 and in any case
       before the January issue is collected on 2027-01-01 (about 05:00 UTC).
 - [ ] January's issue must disclose a real CISA gap: entries between 2026-12-14
       and 2026-12-15 rolled off its 30-entry feed between two captures.
-- `google_ai_blog` keeps 20 entries and reached back only to 2026-12-03, so
-  January will mark it `partial`. Capturing it twice a week would fix that.
-- Congress.gov gets one attempt per run. A site error then costs the month's
-  legislation, visibly; it did fail intermittently on 2026-12-26.
+- A stuck name lookup is the one wait the three-minute limit cannot cut; the
+  system's own resolver ended it after 10 seconds in a test.
+- One unreadable file in the issue's folder still stops preparation, loudly.
+  Files are published whole, so this needs outside damage.
 - Text in scripts the PDF fonts lack (Japanese, for one) prints as squares, now
   with a warning.
-- Problems seen in an earlier capture are not repeated in the final health file.
+
+## Added on 2026-12-27
+
+- Codex built two more commits (`a5bb968`, `04afd9c`): Google AI blog capture,
+  Congress.gov retries, earlier capture problems kept in the final health file,
+  and nine of ten findings from a Gemini review (`docs/reviews/2026-12-27-203-gemini-review.md`,
+  on the branch). Claude reviewed both closely and found nothing that blocks a merge.
+- Claude fixed the tenth: an answer that trickled in ran 8 seconds against a
+  1-second limit; it now stops at 1.0, encrypted or not. Gemini found two faults
+  in the first version, both fixed (`docs/reviews/2026-12-27-203-gemini-time-limit.md`).
