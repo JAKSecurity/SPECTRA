@@ -90,18 +90,21 @@ one fetch attempt per source and writes no collection or report files.
 
 Collection writes `_health.json` in the issue month's source directory with per-source `pages_fetched`, `page_cap_reached`, and `window_start_reached` (true after seeing a dated entry strictly before the window start, a server-bounded publication-date query, or a complete catalog download; null means unknown). Federal Register counts parsed result pages and reports its ten-page cap when a next page remains. CISA Known Exploited Vulnerabilities (KEV) is one complete catalog download (one page, no cap). Congress.gov counts parsed bill pages; its server bounds apply to updates, so the action-date boundary stays unknown unless an older action is observed. Congress.gov retains its existing error on a page cap with more results, rather than returning partial items.
 Source status is `ok` when no coverage shortfall is reported, `partial` when the page cap was reached or the window start was not reached, `unavailable` when Congress.gov has no readable key (item count null, not zero), or `error` when collection raises; `ok` with unknown coverage does not certify a complete month.
+A source is also `partial` when its answer was incomplete: a page that is malformed, cut off or not a feed, or fewer distinct records than the publisher's own count. `problems` lists the reasons and the warnings repeat them. If the first page is unusable the source is an `error`; if a later page is, the good pages are kept. `notes` holds remarks that are not coverage gaps, such as entries without a publication date that were left out.
 Existing summary totals retain successful collections, including partial sources and their items, while separate `partial` and `unavailable` counts and warnings expose coverage gaps; unavailable sources are excluded from empty-source and item totals.
 
 ### Twice-weekly Short-feed Capture
 
-Per `docs/adr/0002-frequent-capture-for-short-feeds.md`, capture CISA advisories,
-Nextgov and Dark Reading on Tuesday and Friday at 06:00 local time. Curation,
-review and delivery remain monthly. **Merge this source-list change only after
-`output/2026-11-SPECTRA.pdf` exists**, preserving November's planned sources.
+Capture Cybersecurity and Infrastructure Security Agency (CISA) advisories,
+Nextgov, Dark Reading and the Google artificial intelligence (AI) blog on Tuesday
+and Friday at 06:00 local time. The Google feed retains only 20 entries. The
+schedule is documented in `docs/adr/0002-frequent-capture-for-short-feeds.md`.
+Curation, review and delivery run monthly.
 
-Manual capture: `.venv/bin/python -m src.collect.capture`. A November 10 capture
-writes to `data/sources/2026-12/` with the November content window; December
-captures feed January's issue. Each capture has a timestamp and unique suffix,
+Manual capture: `.venv/bin/python -m src.collect.capture`. The local calendar
+date selects the issue. A November 10 capture writes to `data/sources/2026-12/`
+with the November content window. December captures feed January's issue.
+Each capture has a timestamp and unique suffix,
 including repeated runs on the same day. Complete capture files are published
 atomically; interrupted writes remain ignored `.tmp` files. Monthly collection keeps its per-day
 filename. Preparation merges captured sources by source and publisher identity,
@@ -110,17 +113,34 @@ changed, then applies the existing URL deduplication.
 
 Capture writes `_captures.json` with each source's aggregate boundary and dated
 rollover gaps (retained once observed), and `_health.json` for the capture command's selected sources.
-Monthly collection replaces health with the full source list. Raw snapshots
+Monthly collection writes the full source list to `_health.json`. If a capture
+runs after monthly health has been written for the issue, it saves its own
+health to `_capture_health.json` and preserves the monthly report. Raw snapshots
 retain their own boundary evidence. For sources with capture snapshots, health
-is `ok` only if a snapshot reached before the window start and no dated rollover
-gap exists across consecutive successful snapshots, including the final monthly
-fetch. Otherwise it is `partial`; warnings name gap dates. Errors remain errors.
+is `ok` only if an undamaged snapshot reached before the window start and there
+are no rollover gaps or unresolved capture problems. The monthly health file
+keeps dated warnings for malformed or failed captures. A later undamaged fetch
+that reaches before the window start establishes recovery for those capture
+problems, and their dated diagnostics appear as notes. A failed monthly fetch
+still reports an error.
+A gap is reported when a snapshot no longer reaches the window start and shares
+no entry (same identity and date) with the one before it, so both can hold the
+same busy day and still have lost entries between them. Snapshots taken after
+the month was covered to its end cannot add a gap.
 Counts in health and the checker describe the current fetch, while preparation
-merges retained items. Empty/undated snapshots cannot establish overlap; this
-check detects observed rollovers, not proof of every publisher article.
+merges retained items. Empty or undated snapshots cannot establish overlap. If
+one follows the last verifiable snapshot, health warns that the remaining
+coverage is unverified. The check detects observed rollovers.
 Folders without captures retain the previous health and preparation behavior.
 The read-only checker uses retained snapshots too; `--source-dir PATH` overrides
 its default issue folder without writing files.
+
+Congress.gov retries a page after transient connection failures, timeouts,
+interrupted response bodies and retryable server responses. It waits one second
+before the second attempt and two seconds before the third. All pages
+and attempts share a three-minute budget, and a request still running when it
+ends is cut off, even if data is still arriving. An exhausted request or budget
+is reported as an error.
 
 Install **after review** (these files are shipped only; no service is installed
 or started by the implementation). The service fixes `WorkingDirectory` to

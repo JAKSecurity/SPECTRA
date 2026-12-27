@@ -1,10 +1,13 @@
 """API coverage reaches saved health without changing collected item records."""
 import hashlib
 import json
+import signal
+import time
 from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pytest
+import requests
 
 from tests.collect.test_coverage_health import collect
 
@@ -41,7 +44,7 @@ def test_federal_register_coverage_and_unchanged_items(tmp_path, pages, more):
     doc = dict(document_number="doc-1", title="<b>Cyber policy</b>",
                html_url="https://example.test/doc", publication_date="2026-10-12",
                abstract="<p>Policy summary.</p>")
-    responses = [reply(dict(results=[doc], count=pages + int(more),
+    responses = [reply(dict(results=[doc], count=1 + int(more),
         next_page_url="https://example.test/next" if i < pages - 1 or more else None))
         for i in range(pages)]
     with patch("src.collect.fetchers.federal_register.requests.get", side_effect=responses) as get:
@@ -51,7 +54,7 @@ def test_federal_register_coverage_and_unchanged_items(tmp_path, pages, more):
     assert get.call_count == pages
     params = get.call_args_list[0].kwargs["params"]
     assert params["conditions[publication_date][gte]"] == "2026-10-01"
-    assert params["conditions[publication_date][lt]"] == "2026-11-01"
+    assert params["conditions[publication_date][lte]"] == "2026-10-31"
 
 
 @pytest.mark.parametrize("empty", [False, True])
@@ -102,6 +105,130 @@ def test_congress_cap_preserves_health_error_and_no_item_file(tmp_path):
     assert health["summary"]["partial"] == 0
     assert list((tmp_path / "sources/2026-11").glob("*.json")) == [
         tmp_path / "sources/2026-11/_health.json"]
+
+
+def test_congress_retries_the_failed_page_after_spaced_delays(tmp_path):
+    bill = dict(congress=119, type="HR", number="3", title="Cybersecurity Act",
+                latestAction=dict(actionDate="2026-10-12"))
+    first = reply(dict(bills=[bill], pagination={"next": "unused"}))
+    last = reply(dict(bills=[], pagination={"count": 1}))
+    busy = reply({})
+    busy.status_code = 503
+    responses = [first, requests.Timeout(), busy, last]
+    with patch("src.collect.fetchers.congress_gov.requests.get", side_effect=responses) as get, \
+         patch("time.sleep") as sleep:
+        results, health = collect(tmp_path, {"congress_gov": {
+            "type": "congress_gov", "api_key": "synthetic-test-placeholder"}})
+    assert [call.kwargs["params"]["offset"] for call in get.call_args_list] == [0, 250, 250, 250]
+    assert [call.args[0] for call in sleep.call_args_list] == [1, 2]
+    assert (results[0]["status"], results[0]["pages_fetched"], results[0]["items"]) == ("ok", 2, 1)
+    assert health["summary"]["failed"] == 0
+
+
+@pytest.mark.parametrize("status, attempts", [(503, 3), (403, 1)])
+def test_congress_reports_request_failure_in_health(tmp_path, status, attempts):
+    error = reply({})
+    error.status_code = status
+    with patch("src.collect.fetchers.congress_gov.requests.get", return_value=error) as get, \
+         patch("time.sleep") as sleep:
+        results, health = collect(tmp_path, {"congress_gov": {
+            "type": "congress_gov", "api_key": "synthetic-test-placeholder"}})
+    assert get.call_count == attempts
+    assert sleep.call_count == attempts - 1
+    assert results[0]["status"] == "error"
+    assert health["summary"]["failed"] == 1
+    assert health["warnings"] == [f"congress_gov: congress_gov API error: HTTP {status}"]
+    assert not list((tmp_path / "sources/2026-11").glob("congress_gov_*.json"))
+
+
+def test_congress_time_budget_spans_pages_and_limits_the_request_timeout(tmp_path):
+    first = reply(dict(bills=[], pagination={"next": "unused"}))
+    with patch("src.collect.fetchers.congress_gov.time", create=True) as clock, \
+         patch("src.collect.fetchers.congress_gov.requests.get",
+               side_effect=[first, requests.Timeout()]) as get:
+        # First page uses almost the whole budget. The second times out with
+        # less than one second remaining, so the first retry cannot start.
+        clock.monotonic.side_effect = [0, 0, 178, 178, 179.5]
+        results, health = collect(tmp_path, {"congress_gov": {
+            "type": "congress_gov", "api_key": "synthetic-test-placeholder"}})
+    assert [call.kwargs["timeout"] for call in get.call_args_list] == [30, 2]
+    clock.sleep.assert_not_called()
+    assert results[0]["status"] == "error"
+    assert health["warnings"] == ["congress_gov: congress_gov collection time limit reached"]
+
+
+def test_congress_last_retry_reports_expired_budget(tmp_path):
+    busy = reply({})
+    busy.status_code = 503
+    elapsed = iter([170.5, 173.5, 180.5])
+    now = 0
+
+    def get(*args, **kwargs):
+        nonlocal now
+        now = next(elapsed)
+        if now >= 180:
+            raise requests.Timeout()
+        return busy
+
+    with patch("src.collect.fetchers.congress_gov.time") as clock, \
+         patch("src.collect.fetchers.congress_gov.requests.get", side_effect=get) as request:
+        clock.monotonic.side_effect = lambda: now
+        results, health = collect(tmp_path, {"congress_gov": {
+            "type": "congress_gov", "api_key": "synthetic-test-placeholder"}})
+    assert request.call_count == 3
+    assert results[0]["error"] == "congress_gov collection time limit reached"
+    assert health["warnings"] == ["congress_gov: congress_gov collection time limit reached"]
+
+
+def test_congress_cuts_off_an_answer_that_keeps_trickling_in(tmp_path):
+    before = signal.getsignal(signal.SIGALRM)
+
+    finished = []
+
+    def trickle(*args, **kwargs):
+        # Each wait is far below the read timeout, so requests never gives up.
+        for _ in range(100):
+            time.sleep(0.02)
+        finished.append(True)
+        return reply(dict(bills=[], pagination={}))
+
+    with patch("src.collect.fetchers.congress_gov._RUN_TIMEOUT", 0.2), \
+         patch("src.collect.fetchers.congress_gov.requests.get", side_effect=trickle) as get:
+        results, health = collect(tmp_path, {"congress_gov": {
+            "type": "congress_gov", "api_key": "synthetic-test-placeholder"}})
+    assert not finished  # A flag, not a stopwatch: a busy machine must not fail this.
+    assert get.call_count == 1
+    assert results[0]["error"] == "congress_gov collection time limit reached"
+    assert health["warnings"] == ["congress_gov: congress_gov collection time limit reached"]
+    # No alarm may outlive the request: it would kill a later source.
+    assert signal.getitimer(signal.ITIMER_REAL) == (0, 0)
+    assert signal.getsignal(signal.SIGALRM) == before
+
+
+def test_congress_alarm_during_cleanup_neither_escapes_nor_lingers(tmp_path):
+    before = signal.getsignal(signal.SIGALRM)
+    arm = signal.setitimer
+
+    def late_alarm(which, seconds, interval=0):
+        if not seconds:  # The alarm lands just as the finished request is disarming it.
+            signal.raise_signal(signal.SIGALRM)
+        return arm(which, seconds, interval)
+
+    with patch("src.collect.fetchers.congress_gov.signal.setitimer", side_effect=late_alarm), \
+         patch("src.collect.fetchers.congress_gov.requests.get",
+               return_value=reply(dict(bills=[], pagination={}))):
+        assert_saved(tmp_path, "congress_gov", [], 1, False, None, "ok")
+    assert signal.getitimer(signal.ITIMER_REAL) == (0, 0)
+    assert signal.getsignal(signal.SIGALRM) == before
+
+
+def test_congress_retries_mid_body_disconnect(tmp_path):
+    response = reply(dict(bills=[], pagination={}))
+    with patch("src.collect.fetchers.congress_gov.requests.get", side_effect=[
+        requests.exceptions.ChunkedEncodingError(), response,
+    ]) as get, patch("src.collect.fetchers.congress_gov.time.sleep"):
+        assert_saved(tmp_path, "congress_gov", [], 1, False, None, "ok")
+    assert [call.kwargs["params"]["offset"] for call in get.call_args_list] == [0, 0]
 
 
 def test_congress_empty_complete_update_window_keeps_action_boundary_unknown(tmp_path):

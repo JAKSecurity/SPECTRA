@@ -15,10 +15,6 @@ if [ -z "$CURATED_JSON" ]; then
     CURATED_JSON="data/drafts/curated_$(date -u +%Y-%m).json"
 fi
 
-if [ -z "$MONTH_LABEL" ]; then
-    MONTH_LABEL=$(date -u +"%B %Y" | tr '[:lower:]' '[:upper:]')
-fi
-
 if [ ! -f "$CURATED_JSON" ]; then
     echo "Error: Curated JSON not found at $CURATED_JSON"
     echo "Run the curate scheduled task first."
@@ -28,6 +24,12 @@ fi
 CURATED_BASENAME="$(basename "$CURATED_JSON")"
 REPORT_MONTH="${CURATED_BASENAME#curated_}"
 REPORT_MONTH="${REPORT_MONTH%.json}"
+if [ -z "$MONTH_LABEL" ]; then
+    # The issue's own month, not today's; a file named otherwise falls back to today.
+    LABEL_DATE="$(date -u +%Y-%m-01)"
+    [[ "$REPORT_MONTH" =~ ^[0-9]{4}-(0[1-9]|1[0-2])$ ]] && LABEL_DATE="$REPORT_MONTH-01"
+    MONTH_LABEL=$(LC_ALL=C date -u -d "$LABEL_DATE" +"%B %Y" | tr '[:lower:]' '[:upper:]')
+fi
 DRAFT_MD="${3:-data/drafts/$REPORT_MONTH-SPECTRA.md}"
 
 echo "SPECTRA Draft — Stage 2c"

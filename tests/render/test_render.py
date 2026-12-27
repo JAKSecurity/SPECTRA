@@ -142,3 +142,75 @@ class TestRenderPdf:
         output_path = tmp_path / "nested" / "test_output.pdf"
         render_pdf(SAMPLE_MARKDOWN, str(output_path))
         assert output_path.exists()
+
+
+def story_text(markdown, monkeypatch, tmp_path):
+    """Paragraph texts handed to the PDF, stories unpacked."""
+    story = []
+
+    class CapturingDocument:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def build(self, flowables, **kwargs):
+            for flowable in flowables:
+                story.extend(flowable._content if isinstance(flowable, KeepTogether) else [flowable])
+
+    monkeypatch.setattr(render_module, "SimpleDocTemplate", CapturingDocument)
+    render_pdf(markdown, str(tmp_path / "unused.pdf"))
+    return [f.getPlainText() for f in story if isinstance(f, Paragraph)], story
+
+
+class TestNothingApprovedIsLost:
+    """The approved markdown reaches the PDF whole (ticket 203)."""
+
+    def test_plain_sentence_and_wrapped_bullet_in_executive_summary(self, monkeypatch, tmp_path):
+        texts, _ = story_text(
+            "# T\n\n## Executive Summary\n\n- **A** - first line\n  wrapped tail\n\n"
+            "Source coverage: Nextgov did not reach back to October 1.\n\n---\n",
+            monkeypatch, tmp_path)
+        assert texts[:2] == ["A - first line wrapped tail",
+                             "Source coverage: Nextgov did not reach back to October 1."]
+
+    def test_paragraphs_and_lists_in_a_story(self, monkeypatch, tmp_path):
+        texts, _ = story_text(
+            "# T\n\n## Threats & Incidents\n\n### Story\n*Source: [s](https://example.com)*\n\n"
+            "One\ncontinued.\n\nTwo.\n\n- first\n- second\n", monkeypatch, tmp_path)
+        assert texts[2:6] == ["One continued.", "Two.", "first", "second"]
+
+    def test_link_with_parentheses(self, monkeypatch, tmp_path):
+        url = "https://en.wikipedia.org/wiki/Mole_(espionage)"
+        _, story = story_text(
+            f"# T\n\n## Threats & Incidents\n\n### Story\n*Source: [s]({url})*\n\nBody.\n",
+            monkeypatch, tmp_path)
+        assert any(f'href="{url}"' in f.text for f in story if isinstance(f, Paragraph))
+
+    def test_characters_without_a_glyph(self, monkeypatch, tmp_path, capsys):
+        texts, _ = story_text(
+            "# T\n\n## Threats & Incidents\n\n### Zero\u2011day in \u010ce\u0161tina \u2265 5 \u65e5\n\nBody.\n",
+            monkeypatch, tmp_path)
+        assert texts[0] == "Zero-day in Ce\u0161tina \u2265 5 \u65e5"
+        assert "no glyph for '\u65e5' (U+65E5)" in capsys.readouterr().out
+
+    def test_several_links_on_a_line_and_links_in_text(self, monkeypatch, tmp_path):
+        texts, story = story_text(
+            "# T\n\n## Threats & Incidents\n\n### Story\n"
+            "*Source: [A](https://a.test/x_(1)) and [B](https://b.test/?p=1&q=2)*\n\n"
+            "See **[Docket](https://c.test/a\u2011b)**.\n", monkeypatch, tmp_path)
+        assert texts[1:3] == ["Source: A and B", "See Docket."]
+        markup = " ".join(f.text for f in story if isinstance(f, Paragraph))
+        for address in ("https://a.test/x_(1)", "https://b.test/?p=1&amp;q=2", "https://c.test/a\u2011b"):
+            assert f'<link href="{address}">' in markup
+
+    def test_raised_digit_is_not_flattened(self, monkeypatch, tmp_path, capsys):
+        texts, _ = story_text("# T\n\n## Threats & Incidents\n\n### 10\u2074 systems\n\nBody.\n",
+                              monkeypatch, tmp_path)
+        assert texts[0] == "10\u2074 systems"
+        assert "U+2074" in capsys.readouterr().out
+
+    def test_cover_note_and_section_limit_note(self, monkeypatch, tmp_path):
+        texts, _ = story_text(
+            "# T\n\nCoverage note: verified through October 31.\n\n---\n\n## Threats & Incidents\n\n"
+            "*Showing top 20 of 21 items by relevance.*\n\n### Story\n\nBody.\n", monkeypatch, tmp_path)
+        assert texts[:3] == ["Coverage note: verified through October 31.",
+                             "Showing top 20 of 21 items by relevance.", "Story"]

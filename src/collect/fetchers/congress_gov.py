@@ -1,6 +1,8 @@
 import hashlib
 import logging
 import os
+import signal
+import time
 import unicodedata
 from datetime import datetime, timezone, timedelta
 from urllib.parse import urlencode
@@ -12,6 +14,10 @@ from .rss import _strip_html
 
 
 logger = logging.getLogger(__name__)
+
+_RUN_TIMEOUT = 180
+_REQUEST_TIMEOUT = 30
+_RETRY_DELAYS = (1, 2)
 
 _MEASURE_PATHS = {
     "HR": "house-bill",
@@ -60,6 +66,78 @@ def _keyring_api_key() -> str:
         return ""
 
 
+class _TimeUp(BaseException):
+    """Not an Exception, so no handler inside the HTTP library can swallow it."""
+
+
+def _with_hard_stop(seconds: float, request):
+    """Run request(), interrupting it after this many seconds, whatever it is doing.
+
+    WHY: a requests timeout limits each wait for data, not the whole answer, so a
+    server that keeps trickling bytes outlasts it (ticket 203). An alarm signal
+    interrupts the wait itself. It works only in the main thread, where collection
+    runs; elsewhere it raises, and the source reports an error. A name lookup is
+    not interrupted, but the system resolver limits that itself.
+    """
+    armed = True
+
+    def stop(signum, frame):
+        if armed:
+            raise _TimeUp
+
+    previous = signal.signal(signal.SIGALRM, stop)
+    # WHY: two layers. An alarm that lands as the request ends can break into the
+    # inner cleanup; the outer one still disarms the timer and restores the handler.
+    # A context manager would have moments when neither has run.
+    try:
+        try:
+            # Repeat each second, in case one lands where Python discards exceptions.
+            signal.setitimer(signal.ITIMER_REAL, seconds, 1)
+            return request()
+        finally:
+            armed = False
+    finally:
+        armed = False
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+def _request_page(params: dict, api_key: str, deadline: float) -> requests.Response:
+    for delay in (*_RETRY_DELAYS, None):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError("congress_gov collection time limit reached")
+        try:
+            response = _with_hard_stop(remaining, lambda: requests.get(
+                "https://api.congress.gov/v3/bill", params=params,
+                headers={"X-Api-Key": api_key}, timeout=min(_REQUEST_TIMEOUT, remaining),
+            ))
+        except _TimeUp:
+            raise RuntimeError("congress_gov collection time limit reached") from None
+        except (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError):
+            error = "congress_gov request failed"
+        except requests.RequestException:
+            # WHY: the runner persists exception text; request details are private.
+            raise RuntimeError("congress_gov request failed") from None
+        else:
+            if time.monotonic() >= deadline:
+                raise RuntimeError("congress_gov collection time limit reached")
+            status = response.status_code
+            if status == 200:
+                return response
+            error = f"congress_gov API error: HTTP {status}"
+            if status not in (408, 429) and not 500 <= status < 600:
+                raise RuntimeError(error)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError("congress_gov collection time limit reached")
+        if delay is None:
+            raise RuntimeError(error)
+        if remaining <= delay:
+            raise RuntimeError("congress_gov collection time limit reached")
+        time.sleep(delay)
+
+
 class CongressGovFetcher(BaseFetcher):
     def fetch(self) -> FetchResult:
         api_key = (
@@ -103,32 +181,29 @@ class CongressGovFetcher(BaseFetcher):
         bills = []
         seen = set()
         pages_fetched = 0
+        problems = []
         window_start_reached = None
+        deadline = time.monotonic() + _RUN_TIMEOUT
         for page in range(max_pages):
-            try:
-                resp = requests.get(
-                    "https://api.congress.gov/v3/bill",
-                    params={
-                        "format": "json",
-                        "limit": 250,
-                        "offset": page * 250,
-                        "fromDateTime": f"{start_date}T00:00:00Z",
-                        "toDateTime": f"{end_date}T00:00:00Z",
-                    },
-                    headers={"X-Api-Key": api_key},
-                    timeout=30,
-                )
-            except requests.RequestException:
-                # WHY: the runner persists exception text; request details are private.
-                raise RuntimeError("congress_gov request failed") from None
-            if resp.status_code != 200:
-                raise RuntimeError(f"congress_gov API error: HTTP {resp.status_code}")
+            resp = _request_page({
+                "format": "json",
+                "limit": 250,
+                "offset": page * 250,
+                "fromDateTime": f"{start_date}T00:00:00Z",
+                "toDateTime": f"{end_date}T00:00:00Z",
+            }, api_key, deadline)
             try:
                 data = resp.json()
             except ValueError:
                 raise RuntimeError("congress_gov returned invalid JSON") from None
+            # WHY: an error body served with HTTP 200 looked like an empty last page.
+            if not isinstance(data, dict) or not isinstance(data.get("bills"), list):
+                if pages_fetched:  # Keep the good pages; say the rest is missing.
+                    problems.append(f"page {page + 1} has no bill list")
+                    break
+                raise RuntimeError("congress_gov response has no bill list")
             pages_fetched += 1
-            for bill in data.get("bills", []):
+            for bill in data["bills"]:
                 # Update bounds do not bound action dates; only an observed older
                 # action proves this boundary (even on a nonmatching bill).
                 action_date = bill.get("latestAction", {}).get("actionDate", "")
@@ -145,7 +220,10 @@ class CongressGovFetcher(BaseFetcher):
                     bills.append(bill)
             # Do not follow the supplied URL: it can contain an API key. Build our
             # own offsets with header authentication and exhaust the update window.
-            if not data.get("pagination", {}).get("next"):
+            pagination = data.get("pagination", {})
+            if not pagination.get("next"):
+                if isinstance(pagination.get("count"), int) and len(seen) < pagination["count"]:
+                    problems.append(f"received {len(seen)} of {pagination['count']} bills")
                 break
         else:
             raise RuntimeError("congress_gov page limit reached; report window incomplete")
@@ -197,4 +275,5 @@ class CongressGovFetcher(BaseFetcher):
             # A remaining next page at the cap still raises above; no result returns.
             page_cap_reached=False,
             window_start_reached=window_start_reached,
+            problems=problems,
         )

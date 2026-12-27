@@ -6,7 +6,7 @@ AI-generated monthly cybersecurity policy digest for DoD/federal practitioners.
 
 - **Public/unclassified sources only** -- no classified or CUI
 - **Monthly cadence** -- the report is monthly; policy doesn't move fast enough to justify more.
-  Three short-history feeds are captured twice a week between runs when the shipped user timer is installed
+  Four short-history feeds are captured twice a week between runs when the shipped user timer is installed
   (`docs/adr/0002-frequent-capture-for-short-feeds.md`, Jeff 2026-10-31).
 
 ## Pipeline
@@ -50,7 +50,9 @@ AI-generated monthly cybersecurity policy digest for DoD/federal practitioners.
 
 When `_health.json` marks a source `partial`, the issue says so plainly: one
 short "Source coverage" sentence in the Executive Summary naming those sources
-and saying their feeds did not reach back to the start of the month. Web
+and saying their feeds did not reach back to the start of the month, or, when the
+health warning gives another reason (entries missed between captures, a cut-off
+or incomplete answer), that reason in plain words. Web
 research may still fill content gaps, but the note stays. Options considered:
 `docs/plans/2026-10-29-short-feed-options.md`.
 

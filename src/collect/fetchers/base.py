@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import List
 import json
@@ -37,6 +37,10 @@ class FetchResult:
     page_cap_reached: bool | None = None
     # None means no comparable dated entry/window, or coverage is not reported.
     window_start_reached: bool | None = None
+    # Evidence that the response was incomplete; any entry makes the source partial.
+    problems: List[str] = field(default_factory=list)
+    # Worth a health warning, but not a coverage gap.
+    notes: List[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {
@@ -47,6 +51,8 @@ class FetchResult:
             "pages_fetched": self.pages_fetched,
             "page_cap_reached": self.page_cap_reached,
             "window_start_reached": self.window_start_reached,
+            **({"problems": self.problems} if self.problems else {}),
+            **({"notes": self.notes} if self.notes else {}),
         }
 
 
@@ -76,6 +82,10 @@ class BaseFetcher(ABC):
         date_stamp = datetime.now(timezone.utc).strftime("%Y%m%d")
         filename = f"{self.name}_{date_stamp}.json"
         filepath = os.path.join(output_dir, filename)
-        with open(filepath, "w") as f:
+        # WHY: a half-written file here stopped preparation and broke the health of
+        # every captured source, so publish only complete JSON (ticket 203).
+        with tempfile.NamedTemporaryFile(mode="w", dir=output_dir, prefix=f"{filename}_",
+                                         suffix=".tmp", delete=False) as f:
             json.dump(result.to_dict(), f, indent=2)
+        os.replace(f.name, filepath)
         return filepath

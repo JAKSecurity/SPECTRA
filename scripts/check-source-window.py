@@ -47,7 +47,6 @@ def main():
                 status = "unavailable"
                 detail = "unavailable (no readable key; not a verified zero)"
             else:
-                # Keep this a single read-only probe, like the original checker.
                 result = get_fetcher(name, config).fetch()
                 if result.status == "unavailable":
                     totals["unavailable"] += 1
@@ -61,25 +60,31 @@ def main():
                 total_items += count
                 status = (
                     "partial" if result.status == "partial" or result.page_cap_reached
-                    or result.window_start_reached is False
+                    or result.window_start_reached is False or result.problems
                     else "ok" if count else "zero"
                 )
                 detail = status
+                problems = result.problems
+                notes = result.notes
                 if config.get("capture"):
-                    # Avoid serializing fetcher content into checker output.
-                    current = {"fetched_at": result.fetched_at,
-                               "window_start_reached": result.window_start_reached,
-                               "items": [{"published": i.published} for i in result.items]}
                     coverage = capture_coverage(
                         args.source_dir or root / "data/sources" / args.report_month,
-                        name, current, start, end,
+                        name, {"fetched_at": result.fetched_at, "status": result.status,
+                               "window_start_reached": result.window_start_reached,
+                               "page_cap_reached": result.page_cap_reached, "problems": problems,
+                               "items": [{"id": i.id, "published": i.published} for i in result.items]},
+                        start, end,
                     )
                     if coverage is not None:
+                        problems = [*problems, *coverage.get("problems", [])]
+                        notes = [*notes, *coverage.get("notes", [])]
                         status = ("ok" if coverage["window_start_reached"] and not coverage["gaps"]
+                                  and not problems
                                   else "partial")
                         detail = status
                         if coverage["gaps"]:
                             detail += "; " + gap_warning(coverage["gaps"])
+                detail = "; ".join([detail, *problems, *notes])
         except Exception as error:
             # Print only the exception class; never expose request internals.
             status = "failed"
