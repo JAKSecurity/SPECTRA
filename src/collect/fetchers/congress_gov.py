@@ -1,8 +1,10 @@
 import hashlib
 import logging
 import os
+import signal
 import time
 import unicodedata
+from contextlib import contextmanager
 from datetime import datetime, timezone, timedelta
 from urllib.parse import urlencode
 
@@ -65,16 +67,46 @@ def _keyring_api_key() -> str:
         return ""
 
 
+class _TimeUp(BaseException):
+    """Not an Exception, so no handler inside the HTTP library can swallow it."""
+
+
+@contextmanager
+def _hard_stop(seconds: float):
+    """Interrupt the enclosed request after this many seconds, whatever it is doing.
+
+    WHY: a requests timeout limits each wait for data, not the whole answer, so a
+    server that keeps trickling bytes outlasts it (ticket 203). An alarm signal
+    interrupts the wait itself. It works only in the main thread, where collection
+    runs; elsewhere it raises, and the source reports an error. A name lookup is
+    not interrupted, but the system resolver limits that itself.
+    """
+    def stop(signum, frame):
+        raise _TimeUp
+
+    previous = signal.signal(signal.SIGALRM, stop)
+    try:
+        # Repeat each second, in case one lands where Python discards exceptions.
+        signal.setitimer(signal.ITIMER_REAL, seconds, 1)
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+
+
 def _request_page(params: dict, api_key: str, deadline: float) -> requests.Response:
     for delay in (*_RETRY_DELAYS, None):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise RuntimeError("congress_gov collection time limit reached")
         try:
-            response = requests.get(
-                "https://api.congress.gov/v3/bill", params=params,
-                headers={"X-Api-Key": api_key}, timeout=min(_REQUEST_TIMEOUT, remaining),
-            )
+            with _hard_stop(remaining):
+                response = requests.get(
+                    "https://api.congress.gov/v3/bill", params=params,
+                    headers={"X-Api-Key": api_key}, timeout=min(_REQUEST_TIMEOUT, remaining),
+                )
+        except _TimeUp:
+            raise RuntimeError("congress_gov collection time limit reached") from None
         except (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError):
             error = "congress_gov request failed"
         except requests.RequestException:

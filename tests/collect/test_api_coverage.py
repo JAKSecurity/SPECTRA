@@ -1,6 +1,8 @@
 """API coverage reaches saved health without changing collected item records."""
 import hashlib
 import json
+import signal
+import time
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -176,6 +178,30 @@ def test_congress_last_retry_reports_expired_budget(tmp_path):
     assert request.call_count == 3
     assert results[0]["error"] == "congress_gov collection time limit reached"
     assert health["warnings"] == ["congress_gov: congress_gov collection time limit reached"]
+
+
+def test_congress_cuts_off_an_answer_that_keeps_trickling_in(tmp_path):
+    before = signal.getsignal(signal.SIGALRM)
+
+    def trickle(*args, **kwargs):
+        # Each wait is far below the read timeout, so requests never gives up.
+        for _ in range(100):
+            time.sleep(0.02)
+        return reply(dict(bills=[], pagination={}))
+
+    with patch("src.collect.fetchers.congress_gov._RUN_TIMEOUT", 0.2), \
+         patch("src.collect.fetchers.congress_gov.requests.get", side_effect=trickle) as get:
+        started = time.monotonic()
+        results, health = collect(tmp_path, {"congress_gov": {
+            "type": "congress_gov", "api_key": "synthetic-test-placeholder"}})
+        elapsed = time.monotonic() - started
+    assert elapsed < 1
+    assert get.call_count == 1
+    assert results[0]["error"] == "congress_gov collection time limit reached"
+    assert health["warnings"] == ["congress_gov: congress_gov collection time limit reached"]
+    # No alarm may outlive the request: it would kill a later source.
+    assert signal.getitimer(signal.ITIMER_REAL) == (0, 0)
+    assert signal.getsignal(signal.SIGALRM) == before
 
 
 def test_congress_retries_mid_body_disconnect(tmp_path):

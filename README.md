@@ -137,10 +137,10 @@ its default issue folder without writing files.
 
 Congress.gov retries a page after transient connection failures, timeouts,
 interrupted response bodies and retryable server responses. It waits one second
-before the second attempt and two seconds before the third. The collector
-checks a shared three-minute budget between attempts. An in-flight request uses
-connection and read timeouts and can run past the budget. An exhausted request
-or budget is reported as an error.
+before the second attempt and two seconds before the third. All pages
+and attempts share a three-minute budget, and a request still running when it
+ends is cut off, even if data is still arriving. An exhausted request or budget
+is reported as an error.
 
 Install **after review** (these files are shipped only; no service is installed
 or started by the implementation). The service fixes `WorkingDirectory` to
