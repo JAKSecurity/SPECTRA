@@ -4,7 +4,6 @@ import os
 import signal
 import time
 import unicodedata
-from contextlib import contextmanager
 from datetime import datetime, timezone, timedelta
 from urllib.parse import urlencode
 
@@ -71,9 +70,8 @@ class _TimeUp(BaseException):
     """Not an Exception, so no handler inside the HTTP library can swallow it."""
 
 
-@contextmanager
-def _hard_stop(seconds: float):
-    """Interrupt the enclosed request after this many seconds, whatever it is doing.
+def _with_hard_stop(seconds: float, request):
+    """Run request(), interrupting it after this many seconds, whatever it is doing.
 
     WHY: a requests timeout limits each wait for data, not the whole answer, so a
     server that keeps trickling bytes outlasts it (ticket 203). An alarm signal
@@ -81,15 +79,25 @@ def _hard_stop(seconds: float):
     runs; elsewhere it raises, and the source reports an error. A name lookup is
     not interrupted, but the system resolver limits that itself.
     """
+    armed = True
+
     def stop(signum, frame):
-        raise _TimeUp
+        if armed:
+            raise _TimeUp
 
     previous = signal.signal(signal.SIGALRM, stop)
+    # WHY: two layers. An alarm that lands as the request ends can break into the
+    # inner cleanup; the outer one still disarms the timer and restores the handler.
+    # A context manager would have moments when neither has run.
     try:
-        # Repeat each second, in case one lands where Python discards exceptions.
-        signal.setitimer(signal.ITIMER_REAL, seconds, 1)
-        yield
+        try:
+            # Repeat each second, in case one lands where Python discards exceptions.
+            signal.setitimer(signal.ITIMER_REAL, seconds, 1)
+            return request()
+        finally:
+            armed = False
     finally:
+        armed = False
         signal.setitimer(signal.ITIMER_REAL, 0)
         signal.signal(signal.SIGALRM, previous)
 
@@ -100,11 +108,10 @@ def _request_page(params: dict, api_key: str, deadline: float) -> requests.Respo
         if remaining <= 0:
             raise RuntimeError("congress_gov collection time limit reached")
         try:
-            with _hard_stop(remaining):
-                response = requests.get(
-                    "https://api.congress.gov/v3/bill", params=params,
-                    headers={"X-Api-Key": api_key}, timeout=min(_REQUEST_TIMEOUT, remaining),
-                )
+            response = _with_hard_stop(remaining, lambda: requests.get(
+                "https://api.congress.gov/v3/bill", params=params,
+                headers={"X-Api-Key": api_key}, timeout=min(_REQUEST_TIMEOUT, remaining),
+            ))
         except _TimeUp:
             raise RuntimeError("congress_gov collection time limit reached") from None
         except (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError):

@@ -183,23 +183,41 @@ def test_congress_last_retry_reports_expired_budget(tmp_path):
 def test_congress_cuts_off_an_answer_that_keeps_trickling_in(tmp_path):
     before = signal.getsignal(signal.SIGALRM)
 
+    finished = []
+
     def trickle(*args, **kwargs):
         # Each wait is far below the read timeout, so requests never gives up.
         for _ in range(100):
             time.sleep(0.02)
+        finished.append(True)
         return reply(dict(bills=[], pagination={}))
 
     with patch("src.collect.fetchers.congress_gov._RUN_TIMEOUT", 0.2), \
          patch("src.collect.fetchers.congress_gov.requests.get", side_effect=trickle) as get:
-        started = time.monotonic()
         results, health = collect(tmp_path, {"congress_gov": {
             "type": "congress_gov", "api_key": "synthetic-test-placeholder"}})
-        elapsed = time.monotonic() - started
-    assert elapsed < 1
+    assert not finished  # A flag, not a stopwatch: a busy machine must not fail this.
     assert get.call_count == 1
     assert results[0]["error"] == "congress_gov collection time limit reached"
     assert health["warnings"] == ["congress_gov: congress_gov collection time limit reached"]
     # No alarm may outlive the request: it would kill a later source.
+    assert signal.getitimer(signal.ITIMER_REAL) == (0, 0)
+    assert signal.getsignal(signal.SIGALRM) == before
+
+
+def test_congress_alarm_during_cleanup_neither_escapes_nor_lingers(tmp_path):
+    before = signal.getsignal(signal.SIGALRM)
+    arm = signal.setitimer
+
+    def late_alarm(which, seconds, interval=0):
+        if not seconds:  # The alarm lands just as the finished request is disarming it.
+            signal.raise_signal(signal.SIGALRM)
+        return arm(which, seconds, interval)
+
+    with patch("src.collect.fetchers.congress_gov.signal.setitimer", side_effect=late_alarm), \
+         patch("src.collect.fetchers.congress_gov.requests.get",
+               return_value=reply(dict(bills=[], pagination={}))):
+        assert_saved(tmp_path, "congress_gov", [], 1, False, None, "ok")
     assert signal.getitimer(signal.ITIMER_REAL) == (0, 0)
     assert signal.getsignal(signal.SIGALRM) == before
 
