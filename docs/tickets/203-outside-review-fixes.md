@@ -3,50 +3,25 @@
 **Status**: In Progress  **Priority**: P1  **Type**: Bug
 **Created**: 2026-12-26
 **Capability**: C3
-**Waiting on**: Jeff's go-ahead to merge branch `claude/203-ready`; check 2026-12-29
+**Waiting on**: the January issue, collected about midnight Eastern on December 31; check 2027-01-01
 
-## For Jeff: what a yes changes (2026-12-27)
+## Live since 2026-12-27
 
-**What you would approve.** One branch, `claude/203-ready`, holding every fix below plus the later ones. The capture timer
-(Tuesday and Friday 06:00) and the monthly run use this folder directly, so the merge is live at once. It sends nothing and
-changes no published issue. After it, SPECTRA says when a source answered only in part, retries Congress.gov three times
-within a hard three-minute limit, captures the Google AI blog twice a week, and stops the draft instead of silently dropping an item.
+Jeff approved the merge that afternoon (`e03683f`). The capture timer and the monthly run use this folder, so it was live at once.
 
-**If it is not merged before December 31.** The January issue is collected about midnight Eastern that night by the old code.
-It would still be produced, and it would still report the known CISA gap of December 14 to 15. But one Congress.gov site
-error, as seen on December 26, loses the month's legislation. A cut-off feed can pass as complete, and an item with an
-unknown section vanishes from the draft. Merging before Tuesday, December 29, 06:00 also gets one Google AI blog capture
-before month end. The blog will be marked partial either way, because its feed no longer reaches back to December 1.
-
-**Risk of merging.** New code runs unattended a few days later. All 292 tests pass, and a dry January run on made-up data
-gave the right window, sources and warnings. Real December captures, replayed from a copy, gave the same result as today's code.
-
-**Merge step**, from `/home/jak3676/src/JAKSecurity/SPECTRA` on a clean `main`:
-
-```bash
-git fetch && git merge --ff-only origin/main && git merge --no-ff origin/claude/203-ready -m "203: merge the outside review fixes" && git push
-```
-
-**Way back**, if that merge is still the latest commit (otherwise put its commit ID in place of `HEAD`):
-
-```bash
-git revert --no-edit -m 1 HEAD && git push
-```
-
-Merge and way back were both rehearsed in a throwaway copy; the way back restored `main` exactly, and the old code could
-still collect into a folder the new code had written.
-
-**One harmless oddity.** The first capture after the merge writes its health report to `_capture_health.json`, because the
-December 25 report lacks the new mark. The monthly run writes the normal `_health.json` again.
+- All 292 tests pass on `main`. A read-only check of the real sources for the January issue read 16 of them, 413 items, none failed
+  and two partial, both expected: the known CISA gap of December 14 to 15, and the Google AI blog, whose feed starts at December 3.
+- The timer's own capture ran without error in a throwaway copy. Its first live run is Tuesday 2026-12-29 at 06:00.
+- **Way back:** `git revert --no-edit -m 1 e03683f && git push`. It was rehearsed before the merge and restored the old `main` exactly.
+- **One harmless oddity:** the first capture writes its health report to `_capture_health.json`, because the December 25 report
+  lacks the new mark. The monthly run writes the normal `_health.json` again.
 
 ## Summary
 
 Codex (`gpt-6.2-sol`, read-only) reviewed the capture and health code, the
 fetchers, and the draft and PDF steps, then took a second look at the fixes.
 Every finding that was fixed was first reproduced. The fixes are on branch
-`reset/CXS`, four commits, now part of `claude/203-ready`. They are not merged: the capture
-timer (Tuesday and Friday 06:00) and the monthly automation run straight from
-this checkout, so a merge to `main` is live at once.
+`reset/CXS`, four commits, now part of `claude/203-ready`. Merged on 2026-12-27.
 
 Replies, unchanged: `docs/reviews/2026-12-26-203-codex-part1-capture.md`,
 `-part2-fetchers.md`, `-part3-draft-and-pdf.md`, `-part4-second-look.md`.
@@ -105,8 +80,8 @@ Replies, unchanged: `docs/reviews/2026-12-26-203-codex-part1-capture.md`,
 
 ## Open
 
-- [ ] Merge `claude/203-ready` (steps at the top), best before Tuesday 2026-12-29 06:00 and in any case
-      before the January issue is collected on 2027-01-01 (about 05:00 UTC).
+- [x] Merge `claude/203-ready` (2026-12-27, `e03683f`).
+- [ ] Look at the first live capture, Tuesday 2026-12-29 after 06:00.
 - [ ] January's issue must disclose a real CISA gap: entries between 2026-12-14
       and 2026-12-15 rolled off its 30-entry feed between two captures.
 - A stuck name lookup is the one wait the three-minute limit cannot cut; the
