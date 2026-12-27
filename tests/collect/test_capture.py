@@ -156,28 +156,37 @@ def test_config_source_decision():
         'category_hint': 'news', 'enabled': True,
     }
     assert len(sources) == 16
-    assert {name for name, cfg in sources.items() if cfg.get('capture')} == {'cisa_alerts', 'nextgov', 'dark_reading'}
+    assert {name for name, cfg in sources.items() if cfg.get('capture')} == {
+        'cisa_alerts', 'nextgov', 'dark_reading', 'google_ai_blog',
+    }
 
 
-@pytest.mark.parametrize('gap', [False, True])
-def test_read_only_checker_uses_capture_history(config, tmp_path, capsys, monkeypatch, gap):
+@pytest.mark.parametrize('case', ['overlap', 'rollover', 'cut-off'])
+def test_read_only_checker_uses_capture_history(config, tmp_path, capsys, monkeypatch, case):
     capture(config, tmp_path, '2026-10-31', '2026-11-03',
             fetched_at='2026-11-04T06:00:00+00:00')
     folder = tmp_path / 'sources/2026-12'
+    if case == 'cut-off':
+        earlier = snapshot('2026-11-05T06:00:00+00:00', False, a='2026-11-04')
+        earlier['problems'] = ['page 1 is malformed or cut off']
+        (folder / 'short_capture_cut_off.json').write_text(json.dumps(earlier))
     before = {p.name: p.read_bytes() for p in folder.iterdir()}
     spec = importlib.util.spec_from_file_location('capture_checker', 'scripts/check-source-window.py')
     checker = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(checker)
     monkeypatch.setattr(checker, 'load_config', lambda _: {'sources': {'short': {'capture': True, 'type': 'rss', 'url': 'https://example.test/feed'}}})
     monkeypatch.setattr(sys, 'argv', ['check', '--all', '--report-month', '2026-12', '--source-dir', str(folder)])
-    with patch('src.collect.fetchers.rss.requests.get', return_value=feed_response('2026-11-05' if gap else '2026-11-03', '2026-11-06')), patch('src.collect.fetchers.rss.datetime') as clock:
+    oldest = '2026-11-05' if case == 'rollover' else '2026-11-03'
+    with patch('src.collect.fetchers.rss.requests.get', return_value=feed_response(oldest, '2026-11-06')), patch('src.collect.fetchers.rss.datetime') as clock:
         clock.side_effect = datetime
         clock.now.return_value = datetime(2026, 11, 8, tzinfo=timezone.utc)
         assert checker.main() == 0
     output = capsys.readouterr().out
-    assert ('partial=1' if gap else 'ok=1') in output
-    if gap:
+    assert ('ok=1' if case == 'overlap' else 'partial=1') in output
+    if case == 'rollover':
         assert 'rollover gap after 2026-11-03 before 2026-11-05' in output
+    elif case == 'cut-off':
+        assert 'capture 2026-11-05: page 1 is malformed or cut off' in output
     assert before == {p.name: p.read_bytes() for p in folder.iterdir()}
 
 
@@ -302,7 +311,68 @@ def test_cut_off_capture_does_not_prove_the_start_of_the_month(tmp_path):
     (tmp_path / 'short_capture_0.json').write_text(json.dumps(cut_off))
     later = snapshot('2026-12-08T11:00:00+00:00', False, a='2026-12-03', b='2026-12-07')
     assert capture_coverage(tmp_path, 'short', later, '2026-12-01', '2027-01-01') == {
-        'window_start_reached': False, 'gaps': []}
+        'window_start_reached': False, 'gaps': [],
+        'problems': ['capture 2026-12-05: page 1 is malformed or cut off'],
+    }
+
+
+@pytest.mark.parametrize('recovered', [False, True])
+def test_monthly_health_retains_dated_cut_off_capture(config, tmp_path, recovered):
+    capture(config, tmp_path, '2026-10-31', '2026-11-03',
+            fetched_at='2026-11-04T06:00:00+00:00')
+    cut_off = feed_response('2026-11-03', '2026-11-06')
+    cut_off._content = cut_off.content.removesuffix(b'</channel></rss>')
+    base = tmp_path / 'sources'
+    with patch('src.collect.fetchers.rss.requests.get', return_value=cut_off), \
+         patch('src.collect.fetchers.rss.datetime') as clock:
+        clock.side_effect = datetime
+        clock.now.return_value = datetime(2026, 11, 7, tzinfo=timezone.utc)
+        run_capture(config, str(base), today=date(2026, 11, 7))
+
+    days = ['2026-11-03', '2026-11-06', '2026-11-30']
+    if recovered:
+        days.insert(0, '2026-10-31')
+    with patch('src.collect.fetchers.rss.requests.get', return_value=feed_response(*days)), \
+         patch('src.collect.fetchers.rss.datetime') as clock:
+        clock.side_effect = datetime
+        clock.now.return_value = datetime(2026, 12, 1, tzinfo=timezone.utc)
+        monthly = run_collect(config, str(base), '2026-12')
+    short = next(result for result in monthly if result['source'] == 'short')
+    assert short['status'] == ('ok' if recovered else 'partial')
+    assert short['window_start_reached'] is True
+    assert short['gaps'] == []
+    marker = ' (coverage recovered)' if recovered else ''
+    diagnostic = f'capture 2026-11-07{marker}: page 1 is malformed or cut off'
+    assert short['notes' if recovered else 'problems'] == [diagnostic]
+    assert 'problems' not in json.loads(Path(short['file']).read_text())
+    health = json.loads((base / '2026-12/_health.json').read_text())
+    assert any(diagnostic in warning for warning in health['warnings'])
+
+
+def test_failed_capture_survives_a_later_capture_and_monthly_error(config, tmp_path):
+    capture(config, tmp_path, '2026-10-31', '2026-11-03',
+            fetched_at='2026-11-04T06:00:00+00:00')
+    base = tmp_path / 'sources'
+    with patch('src.collect.fetchers.rss.requests.get', side_effect=requests.Timeout('timed out')), \
+         patch('src.collect.runner.datetime') as clock:
+        clock.now.return_value = datetime(2026, 11, 7, tzinfo=timezone.utc)
+        failed = run_capture(config, str(base), today=date(2026, 11, 7))[0]
+    assert failed['status'] == 'error'
+    assert failed['error'] == 'timed out'
+
+    later = capture(config, tmp_path, '2026-11-03', '2026-11-09',
+                    fetched_at='2026-11-10T06:00:00+00:00')[0]
+    diagnostic = 'capture 2026-11-07: fetch failed (Timeout)'
+    assert later['status'] == 'partial'
+    assert later['problems'] == [diagnostic]
+    with patch('src.collect.fetchers.rss.requests.get', side_effect=requests.Timeout('month-end timeout')):
+        monthly = run_collect(config, str(base), '2026-12')
+    short = next(result for result in monthly if result['source'] == 'short')
+    assert short['status'] == 'error'
+    assert short['error'] == 'month-end timeout'
+    health = json.loads((base / '2026-12/_health.json').read_text())
+    assert f'short: {diagnostic}' in health['warnings']
+    assert len(prep_items(str(base / '2026-12'), str(tmp_path / 'prepped.json'))) == 2
 
 
 def test_rerun_after_the_month_was_covered_is_not_a_gap(tmp_path):
@@ -328,4 +398,20 @@ def test_interrupted_monthly_save_keeps_the_earlier_file(tmp_path):
     with patch('src.collect.fetchers.base.json.dump', side_effect=interrupted):
         with pytest.raises(OSError):
             fetcher.save(FetchResult('monthly', '2026-12-01T06:00:00Z', []), str(tmp_path))
+    assert path.read_bytes() == before
+
+
+def test_interrupted_health_write_keeps_the_previous_report(tmp_path):
+    from src.collect.runner import _write_health_report
+
+    path = Path(_write_health_report([], str(tmp_path)))
+    before = path.read_bytes()
+
+    def interrupted(_, file, **__):
+        file.write('{')
+        raise OSError('synthetic write interruption')
+
+    with patch('src.collect.runner.json.dump', side_effect=interrupted):
+        with pytest.raises(OSError, match='synthetic write interruption'):
+            _write_health_report([], str(tmp_path))
     assert path.read_bytes() == before

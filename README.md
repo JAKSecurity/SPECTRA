@@ -95,10 +95,11 @@ Existing summary totals retain successful collections, including partial sources
 
 ### Twice-weekly Short-feed Capture
 
-Per `docs/adr/0002-frequent-capture-for-short-feeds.md`, capture CISA advisories,
-Nextgov and Dark Reading on Tuesday and Friday at 06:00 local time. Curation,
-review and delivery remain monthly. **Merge this source-list change only after
-`output/2026-11-SPECTRA.pdf` exists**, preserving November's planned sources.
+Capture Cybersecurity and Infrastructure Security Agency (CISA) advisories,
+Nextgov, Dark Reading and the Google artificial intelligence (AI) blog on Tuesday
+and Friday at 06:00 local time. The Google feed retains only 20 entries. The
+schedule is documented in `docs/adr/0002-frequent-capture-for-short-feeds.md`.
+Curation, review and delivery run monthly.
 
 Manual capture: `.venv/bin/python -m src.collect.capture`. A November 10 capture
 writes to `data/sources/2026-12/` with the November content window; December
@@ -113,9 +114,12 @@ Capture writes `_captures.json` with each source's aggregate boundary and dated
 rollover gaps (retained once observed), and `_health.json` for the capture command's selected sources.
 Monthly collection replaces health with the full source list. Raw snapshots
 retain their own boundary evidence. For sources with capture snapshots, health
-is `ok` only if an undamaged snapshot reached before the window start and no rollover
-gap exists across consecutive successful snapshots, including the final monthly
-fetch. Otherwise it is `partial`; warnings name gap dates. Errors remain errors.
+is `ok` only if an undamaged snapshot reached before the window start and there
+are no rollover gaps or unresolved capture problems. The monthly health file
+keeps dated warnings for malformed or failed captures. A later undamaged fetch
+that reaches before the window start establishes recovery for those capture
+problems, and their dated diagnostics appear as notes. A failed monthly fetch
+still reports an error.
 A gap is reported when a snapshot no longer reaches the window start and shares
 no entry (same identity and date) with the one before it, so both can hold the
 same busy day and still have lost entries between them. Snapshots taken after
@@ -126,6 +130,11 @@ check detects observed rollovers, not proof of every publisher article.
 Folders without captures retain the previous health and preparation behavior.
 The read-only checker uses retained snapshots too; `--source-dir PATH` overrides
 its default issue folder without writing files.
+
+Congress.gov retries a page after transient connection failures, timeouts and
+retryable server responses. It waits one second before the second attempt and
+two seconds before the third. The page requests and waits share a three-minute
+collection budget. An exhausted request or budget is reported as an error.
 
 Install **after review** (these files are shipped only; no service is installed
 or started by the implementation). The service fixes `WorkingDirectory` to

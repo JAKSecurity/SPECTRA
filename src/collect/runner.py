@@ -2,12 +2,14 @@ import argparse
 import json
 import os
 import re
+import tempfile
 import time
 from datetime import date, datetime, timezone
 
 import yaml
 
 from .fetchers import get_fetcher
+from .fetchers.base import FetchResult
 from .history import capture_coverage, gap_warning, record_coverage
 
 
@@ -41,6 +43,19 @@ def report_window(report_month: str) -> tuple[str, str]:
     return content_start.isoformat(), report_start.isoformat()
 
 
+def _fetch(fetcher, core: bool):
+    if core:
+        # WHY: a transient CISA feed failure must not erase a monthly source (003).
+        try:
+            result = fetcher.fetch()
+            if result.status == "unavailable" or result.items:
+                return result
+        except Exception:
+            pass
+        time.sleep(1)
+    return fetcher.fetch()
+
+
 def run_collect(
     config_path: str,
     output_base: str = "data/sources",
@@ -57,6 +72,11 @@ def run_collect(
         re.compile("|".join(re.escape(value) for value in sorted(secrets, key=len, reverse=True)))
         if secrets else None
     )
+
+    def redact(error):
+        message = str(error)
+        return secret_pattern.sub("[REDACTED]", message) if secret_pattern is not None else message
+
     report_month = report_month or datetime.now(timezone.utc).strftime("%Y-%m")
     start_date, end_date = report_window(report_month)
     month_dir = os.path.join(output_base, report_month)
@@ -71,58 +91,72 @@ def run_collect(
             windowed_config["start_date"] = start_date
             windowed_config["end_date"] = end_date
             fetcher = get_fetcher(name, windowed_config)
-            # Core sources get one fresh attempt before an empty/error is persisted.
-            # WHY: a transient CISA feed failure must not erase a monthly source (003).
-            for attempt in range(2 if source_config.get("core", False) else 1):
-                try:
-                    result = fetcher.fetch()
-                    if (result.status == "unavailable" or result.items
-                            or attempt == 1 or not source_config.get("core", False)):
-                        break
-                except Exception:
-                    if attempt == 1 or not source_config.get("core", False):
-                        raise
-                time.sleep(1)
+            fetch_error = None
+            try:
+                result = _fetch(fetcher, source_config.get("core", False))
+            except Exception as error:
+                if not source_config.get("capture"):
+                    raise
+                # A failed capture has no entries, but its dated diagnostic must
+                # survive later runs replacing the issue's health file.
+                fetch_error = redact(error)
+                result = FetchResult(name, datetime.now(timezone.utc).isoformat(), [],
+                                     status="error", problems=[f"fetch failed ({type(error).__name__})"])
             status = result.status
             if status == "ok" and (
                 result.page_cap_reached or result.window_start_reached is False or result.problems
             ):
                 status = "partial"
             result.status = status
-            filepath = (fetcher.save(result, month_dir, capture=True) if capture
-                        else fetcher.save(result, month_dir))
-            coverage = None
-            if source_config.get("capture") and status in ("ok", "partial"):
-                coverage = capture_coverage(month_dir, name, result.to_dict(), start_date, end_date)
-                if coverage is not None:
+            filepath = None
+            if capture:
+                filepath = fetcher.save(result, month_dir, capture=True)
+            elif status != "error":
+                filepath = fetcher.save(result, month_dir)
+            coverage = {}
+            problems = [] if status == "error" else result.problems
+            notes = result.notes
+            if source_config.get("capture"):
+                coverage = capture_coverage(
+                    month_dir, name, dict(result.to_dict(), capture=capture),
+                    start_date, end_date, current_path=filepath,
+                ) or {}
+                problems = [*problems, *coverage.get("problems", [])]
+                notes = [*notes, *coverage.get("notes", [])]
+                if coverage and status in ("ok", "partial"):
                     status = ("ok" if coverage["window_start_reached"] and not coverage["gaps"]
-                              and not result.problems else "partial")
-                    record_coverage(month_dir, name, coverage)
+                              and not problems else "partial")
+                    record_coverage(month_dir, name, {
+                        "window_start_reached": coverage["window_start_reached"],
+                        "gaps": coverage["gaps"],
+                    })
                     if coverage["gaps"]:
                         print(f"WARNING {name}: {gap_warning(coverage['gaps'])}")
             results.append(
                 {
                     "source": name,
                     "status": status,
-                    "items": None if status == "unavailable" else len(result.items),
-                    "file": filepath,
+                    **({"error": fetch_error} if status == "error" else {
+                        "items": None if status == "unavailable" else len(result.items),
+                        "file": filepath,
+                    }),
                     "pages_fetched": result.pages_fetched,
                     "page_cap_reached": result.page_cap_reached,
-                    "window_start_reached": (coverage["window_start_reached"] if coverage is not None
+                    "window_start_reached": (coverage["window_start_reached"]
+                                             if coverage and status in ("ok", "partial")
                                              else result.window_start_reached),
-                    **({"gaps": coverage["gaps"]} if coverage is not None else {}),
-                    **({"problems": result.problems} if result.problems else {}),
-                    **({"notes": result.notes} if result.notes else {}),
+                    **({"gaps": coverage["gaps"]} if coverage and (
+                        status in ("ok", "partial") or coverage["gaps"]
+                    ) else {}),
+                    **({"problems": problems} if problems else {}),
+                    **({"notes": notes} if notes else {}),
                 }
             )
         except Exception as e:
             # WHY: the 2026-10-28 workshop audit found exception text leaks keys
             # into results, health warnings and console output. Preserve diagnostics.
-            error = str(e)
-            if secret_pattern is not None:
-                error = secret_pattern.sub("[REDACTED]", error)
             results.append({
-                "source": name, "status": "error", "error": error,
+                "source": name, "status": "error", "error": redact(e),
                 "pages_fetched": None, "page_cap_reached": None,
                 "window_start_reached": None,
             })
@@ -181,10 +215,13 @@ def _write_health_report(
                 ]) else " (page cap reached or window start not reached)")
             for r in partial
         ]
-    if any(r.get("notes") for r in ok):
-        report["warnings"] = report.get("warnings", []) + [
-            f"{r['source']}: {note}" for r in ok for note in r.get("notes", [])
-        ]
+    diagnostics = [f"{r['source']}: {note}" for r in results for note in r.get("notes", [])]
+    diagnostics += [f"{r['source']}: {problem}" for r in errors + unavailable
+                    for problem in r.get("problems", [])]
+    diagnostics += [f"{r['source']}: {gap_warning(r['gaps'])}" for r in errors + unavailable
+                    if r.get("gaps")]
+    if diagnostics:
+        report.setdefault("warnings", []).extend(diagnostics)
     if unavailable:
         report["warnings"] = report.get("warnings", []) + [
             f"{r['source']}: unavailable; item count unknown (not a verified zero)"
@@ -192,8 +229,10 @@ def _write_health_report(
         ]
 
     report_path = os.path.join(month_dir, "_health.json")
-    with open(report_path, "w") as f:
+    with tempfile.NamedTemporaryFile(mode="w", dir=month_dir, prefix="_health_",
+                                     suffix=".tmp", delete=False) as f:
         json.dump(report, f, indent=2)
+    os.replace(f.name, report_path)
 
     return report_path
 

@@ -62,6 +62,7 @@ sources:
     enabled: true
 
   google_ai_blog:
+    capture: true  # The feed retains only 20 entries.
     type: rss
     url: "https://blog.google/technology/ai/rss/"
     category_hint: ai

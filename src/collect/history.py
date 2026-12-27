@@ -8,18 +8,18 @@ def snapshot_time(snapshot):
     return datetime.fromisoformat(snapshot["fetched_at"].replace("Z", "+00:00")).timestamp()
 
 
-def source_snapshots(month_dir, source):
+def source_snapshots(month_dir, source, *, exclude=None):
     snapshots = []
     for path in sorted(Path(month_dir).glob("*.json")):
-        if path.name.startswith("_"):
+        if path.name.startswith("_") or path == exclude:
             continue
         snapshot = json.loads(path.read_text())
-        if snapshot.get("source") == source and snapshot.get("status", "ok") in ("ok", "partial"):
+        if snapshot.get("source") == source:
             snapshots.append(snapshot)
     return snapshots
 
 
-def capture_coverage(month_dir, source, current, start, end):
+def capture_coverage(month_dir, source, current, start, end, *, current_path=None):
     """Return None for legacy folders, otherwise aggregate boundary and gaps.
 
     Raw snapshot coverage must stay raw: an aggregate boundary copied into a
@@ -28,22 +28,47 @@ def capture_coverage(month_dir, source, current, start, end):
     # WHY: legacy monthly runs never read retained snapshots (ADR 0002).
     if not any(Path(month_dir).glob(f"{source}_capture_*.json")):
         return None
-    snapshots = source_snapshots(month_dir, source)
+    snapshots = source_snapshots(
+        month_dir, source, exclude=Path(current_path) if current_path else None,
+    )
+    current = dict(current)
+    snapshots.append(current)
     if not any(s.get("capture") for s in snapshots):
         return None
-    snapshots.append(current)
     snapshots.sort(key=snapshot_time)
     # WHY: a cut-off page may show the oldest entries and still miss some in between.
     def complete(snapshot):
-        return snapshot.get("window_start_reached") is True and not snapshot.get("problems")
+        return (snapshot.get("window_start_reached") is True and not snapshot.get("problems")
+                and not snapshot.get("page_cap_reached"))
 
-    reached = any(complete(s) for s in snapshots)
+    usable = [s for s in snapshots if s.get("status", "ok") in ("ok", "partial")]
+    latest_complete = max((snapshot_time(s) for s in usable if complete(s)), default=None)
+    problems = []
+    notes = []
+    for snapshot in snapshots:
+        if snapshot is current or not snapshot.get("capture"):
+            continue
+        reasons = snapshot.get("problems", [])
+        if snapshot.get("status") == "unavailable":
+            reasons = ["source unavailable"]
+        stamp = snapshot_time(snapshot)
+        day = datetime.fromtimestamp(stamp, timezone.utc).date().isoformat()
+        for reason in reasons:
+            # A clean snapshot that reaches the start after this attempt covers
+            # the damaged interval. Overlap alone cannot prove what was omitted.
+            if latest_complete is not None and latest_complete > stamp:
+                notes.append(f"capture {day} (coverage recovered): {reason}")
+            else:
+                problems.append(f"capture {day}: {reason}")
+
     ledger_path = Path(month_dir) / "_captures.json"
     ledger = json.loads(ledger_path.read_text()) if ledger_path.exists() else {}
     # A later edit/backfill cannot erase an already observed rollover.
     gaps = list(ledger.get(source, {}).get("gaps", []))
     previous = None
-    for snapshot in snapshots:
+    for snapshot in usable:
+        if snapshot.get("problems"):
+            continue  # A damaged response cannot establish a rollover.
         entries = {(item.get("id"), item["published"]) for item in snapshot["items"]
                    if start <= item.get("published", "") < end}
         if not entries and snapshot.get("window_start_reached") is None:
@@ -63,7 +88,12 @@ def capture_coverage(month_dir, source, current, start, end):
         if entries or previous is None:
             previous = {"entries": entries,
                         "newest": max((day for _, day in entries), default=max(start, fetched))}
-    return {"window_start_reached": reached, "gaps": gaps}
+    return {
+        "window_start_reached": latest_complete is not None,
+        "gaps": gaps,
+        **({"problems": list(dict.fromkeys(problems))} if problems else {}),
+        **({"notes": list(dict.fromkeys(notes))} if notes else {}),
+    }
 
 
 def gap_warning(gaps):

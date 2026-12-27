@@ -1,6 +1,7 @@
 import hashlib
 import logging
 import os
+import time
 import unicodedata
 from datetime import datetime, timezone, timedelta
 from urllib.parse import urlencode
@@ -12,6 +13,10 @@ from .rss import _strip_html
 
 
 logger = logging.getLogger(__name__)
+
+_RUN_TIMEOUT = 180
+_REQUEST_TIMEOUT = 30
+_RETRY_DELAYS = (1, 2)
 
 _MEASURE_PATHS = {
     "HR": "house-bill",
@@ -60,6 +65,37 @@ def _keyring_api_key() -> str:
         return ""
 
 
+def _request_page(params: dict, api_key: str, deadline: float) -> requests.Response:
+    for delay in (*_RETRY_DELAYS, None):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError("congress_gov collection time limit reached")
+        try:
+            response = requests.get(
+                "https://api.congress.gov/v3/bill", params=params,
+                headers={"X-Api-Key": api_key}, timeout=min(_REQUEST_TIMEOUT, remaining),
+            )
+        except (requests.ConnectionError, requests.Timeout):
+            error = "congress_gov request failed"
+        except requests.RequestException:
+            # WHY: the runner persists exception text; request details are private.
+            raise RuntimeError("congress_gov request failed") from None
+        else:
+            if time.monotonic() >= deadline:
+                raise RuntimeError("congress_gov collection time limit reached")
+            status = response.status_code
+            if status == 200:
+                return response
+            error = f"congress_gov API error: HTTP {status}"
+            if status not in (408, 429) and not 500 <= status < 600:
+                raise RuntimeError(error)
+        if delay is None:
+            raise RuntimeError(error)
+        if deadline - time.monotonic() <= delay:
+            raise RuntimeError("congress_gov collection time limit reached")
+        time.sleep(delay)
+
+
 class CongressGovFetcher(BaseFetcher):
     def fetch(self) -> FetchResult:
         api_key = (
@@ -105,25 +141,15 @@ class CongressGovFetcher(BaseFetcher):
         pages_fetched = 0
         problems = []
         window_start_reached = None
+        deadline = time.monotonic() + _RUN_TIMEOUT
         for page in range(max_pages):
-            try:
-                resp = requests.get(
-                    "https://api.congress.gov/v3/bill",
-                    params={
-                        "format": "json",
-                        "limit": 250,
-                        "offset": page * 250,
-                        "fromDateTime": f"{start_date}T00:00:00Z",
-                        "toDateTime": f"{end_date}T00:00:00Z",
-                    },
-                    headers={"X-Api-Key": api_key},
-                    timeout=30,
-                )
-            except requests.RequestException:
-                # WHY: the runner persists exception text; request details are private.
-                raise RuntimeError("congress_gov request failed") from None
-            if resp.status_code != 200:
-                raise RuntimeError(f"congress_gov API error: HTTP {resp.status_code}")
+            resp = _request_page({
+                "format": "json",
+                "limit": 250,
+                "offset": page * 250,
+                "fromDateTime": f"{start_date}T00:00:00Z",
+                "toDateTime": f"{end_date}T00:00:00Z",
+            }, api_key, deadline)
             try:
                 data = resp.json()
             except ValueError:
