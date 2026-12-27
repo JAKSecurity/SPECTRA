@@ -3,8 +3,10 @@ import hashlib
 import importlib.util
 import json
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timezone
 from pathlib import Path
+from threading import Event
 from unittest.mock import patch
 
 import pytest
@@ -74,6 +76,34 @@ def test_capture_routes_to_next_issue_and_only_selected_sources(config, tmp_path
     assert health['content_window'] == {'start': start, 'end_exclusive': end}
     assert Path(results[0]['file']).parent.name == issue
     assert json.loads(Path(results[0]['file']).read_text())['items'][0]['published'] == start
+
+
+def test_late_local_capture_keeps_monthly_health(config, tmp_path):
+    base = str(tmp_path / 'sources')
+    folder = tmp_path / 'sources/2027-01'
+    health = folder / '_health.json'
+    with patch('src.collect.fetchers.rss.requests.get',
+               return_value=feed_response('2026-11-30', '2026-12-03')), \
+         patch('src.collect.fetchers.rss.datetime') as fetch_clock, \
+         patch('src.collect.capture.date') as local_clock:
+        local_clock.today.return_value = date(2026, 12, 31)
+        fetch_clock.side_effect = datetime
+        fetch_clock.now.return_value = datetime(2026, 12, 31, 10, tzinfo=timezone.utc)
+        run_capture(config, base)
+        assert json.loads(health.read_text())['summary']['total_sources'] == 1
+
+        fetch_clock.now.return_value = datetime(2027, 1, 1, 1, tzinfo=timezone.utc)
+        with patch('src.collect.runner.datetime') as monthly_clock:
+            monthly_clock.now.return_value = datetime(2027, 1, 1, 1, tzinfo=timezone.utc)
+            run_collect(config, base)
+        monthly_health = health.read_bytes()
+        assert json.loads(monthly_health)['summary']['total_sources'] == 2
+
+        fetch_clock.now.return_value = datetime(2027, 1, 1, 2, tzinfo=timezone.utc)
+        capture_result = run_capture(config, base)
+    assert Path(capture_result[0]['file']).parent == folder
+    assert health.read_bytes() == monthly_health
+    assert json.loads((folder / '_capture_health.json').read_text())['summary']['total_sources'] == 1
 
 
 @pytest.mark.parametrize('changed', [False, True])
@@ -161,7 +191,7 @@ def test_config_source_decision():
     }
 
 
-@pytest.mark.parametrize('case', ['overlap', 'rollover', 'cut-off'])
+@pytest.mark.parametrize('case', ['overlap', 'rollover', 'cut-off', 'empty final'])
 def test_read_only_checker_uses_capture_history(config, tmp_path, capsys, monkeypatch, case):
     capture(config, tmp_path, '2026-10-31', '2026-11-03',
             fetched_at='2026-11-04T06:00:00+00:00')
@@ -177,9 +207,12 @@ def test_read_only_checker_uses_capture_history(config, tmp_path, capsys, monkey
     monkeypatch.setattr(checker, 'load_config', lambda _: {'sources': {'short': {'capture': True, 'type': 'rss', 'url': 'https://example.test/feed'}}})
     monkeypatch.setattr(sys, 'argv', ['check', '--all', '--report-month', '2026-12', '--source-dir', str(folder)])
     oldest = '2026-11-05' if case == 'rollover' else '2026-11-03'
-    with patch('src.collect.fetchers.rss.requests.get', return_value=feed_response(oldest, '2026-11-06')), patch('src.collect.fetchers.rss.datetime') as clock:
+    response = feed_response() if case == 'empty final' else feed_response(oldest, '2026-11-06')
+    with patch('src.collect.fetchers.rss.requests.get', return_value=response), \
+         patch('src.collect.fetchers.rss.datetime') as clock:
         clock.side_effect = datetime
-        clock.now.return_value = datetime(2026, 11, 8, tzinfo=timezone.utc)
+        clock.now.return_value = (datetime(2026, 12, 1, tzinfo=timezone.utc) if case == 'empty final'
+                                  else datetime(2026, 11, 8, tzinfo=timezone.utc))
         assert checker.main() == 0
     output = capsys.readouterr().out
     assert ('ok=1' if case == 'overlap' else 'partial=1') in output
@@ -187,6 +220,8 @@ def test_read_only_checker_uses_capture_history(config, tmp_path, capsys, monkey
         assert 'rollover gap after 2026-11-03 before 2026-11-05' in output
     elif case == 'cut-off':
         assert 'capture 2026-11-05: page 1 is malformed or cut off' in output
+    elif case == 'empty final':
+        assert 'fetch 2026-12-01: no dated entries; coverage after 2026-11-03 is unverified' in output
     assert before == {p.name: p.read_bytes() for p in folder.iterdir()}
 
 
@@ -195,6 +230,53 @@ def test_capture_without_boundary_is_partial(config, tmp_path):
     assert entry['status'] == 'partial'
     assert entry['window_start_reached'] is False
     assert entry['gaps'] == []
+
+
+@pytest.mark.parametrize('relative', [True, False])
+@pytest.mark.parametrize('failed', [False, True])
+def test_current_capture_is_assessed_once(config, tmp_path, monkeypatch, relative, failed):
+    monkeypatch.chdir(tmp_path)
+    base = 'sources' if relative else str(tmp_path / 'sources')
+    with patch('src.collect.fetchers.rss.requests.get',
+               return_value=feed_response('2026-12-01'),
+               side_effect=requests.Timeout('synthetic timeout') if failed else None), \
+         patch('src.collect.fetchers.rss.datetime') as clock:
+        clock.side_effect = datetime
+        clock.now.return_value = datetime(2026, 11, 30, 18, tzinfo=timezone.utc)
+        entry = run_capture(config, base, today=date(2026, 11, 30))[0]
+    assert entry['status'] == ('error' if failed else 'partial')
+    assert not entry.get('problems')
+    if not failed:
+        ledger = json.loads((tmp_path / 'sources/2026-12/_captures.json').read_text())
+        assert entry['gaps'] == ledger['short']['gaps'] == []
+
+
+@pytest.mark.parametrize('undated', [False, True])
+def test_empty_final_fetch_reports_unverified_tail(config, tmp_path, undated):
+    folder = tmp_path / 'sources/2027-01'
+    folder.mkdir(parents=True)
+    for day, retained in [
+        ('04', snapshot('2026-12-04T06:00:00Z', True, a='2026-12-03')),
+        ('29', snapshot('2026-12-29T06:00:00Z', False, a='2026-12-03', b='2026-12-28')),
+    ]:
+        (folder / f'short_capture_{day}.json').write_text(json.dumps(retained))
+    response = feed_response()
+    if undated:
+        response._content = response.content.replace(
+            b'</channel>', b'<item><title>Undated entry</title></item></channel>')
+    with patch('src.collect.fetchers.rss.requests.get', return_value=response), \
+         patch('src.collect.fetchers.rss.datetime') as clock:
+        clock.now.return_value = datetime(2027, 1, 1, 5, tzinfo=timezone.utc)
+        results = run_collect(config, str(tmp_path / 'sources'), '2027-01')
+    entry = next(result for result in results if result['source'] == 'short')
+    assert entry['status'] == 'partial'
+    assert entry['window_start_reached'] is True
+    assert entry['gaps'] == []
+    warning = 'fetch 2027-01-01: no dated entries; coverage after 2026-12-28 is unverified'
+    assert entry['problems'] == [warning]
+    health = json.loads((folder / '_health.json').read_text())
+    assert health['summary']['partial'] == 1
+    assert any(warning in message for message in health['warnings'])
 
 
 def test_monthly_snapshot_is_latest_version_in_preparation(config, tmp_path):
@@ -303,6 +385,54 @@ def test_quiet_feed_that_still_reaches_the_window_start_is_not_a_gap(tmp_path):
     ) == []
 
 
+def test_later_overlap_resolves_an_undated_fetch(tmp_path):
+    from src.collect.history import capture_coverage
+
+    for index, retained in enumerate([
+        snapshot('2026-12-04T06:00:00Z', True, a='2026-12-03'),
+        snapshot('2026-12-06T06:00:00Z', None),
+    ]):
+        (tmp_path / f'short_capture_{index}.json').write_text(json.dumps(retained))
+    later = snapshot('2027-01-01T05:00:00Z', False, a='2026-12-03', b='2026-12-28')
+    assert capture_coverage(tmp_path, 'short', later, '2026-12-01', '2027-01-01') == {
+        'window_start_reached': True, 'gaps': [],
+    }
+
+
+def test_quiet_month_already_covered_has_no_rerun_gap(tmp_path):
+    assert gaps_between(
+        tmp_path,
+        snapshot('2026-12-29T06:00:00Z', True),
+        snapshot('2027-01-01T05:00:00Z', True),
+        snapshot('2027-01-08T11:00:00Z', False),
+    ) == []
+
+
+def test_gap_starts_after_latest_complete_quiet_capture(tmp_path):
+    assert gaps_between(
+        tmp_path,
+        snapshot('2026-12-01T11:00:00Z', True),
+        snapshot('2026-12-15T11:00:00Z', True),
+        snapshot('2026-12-22T11:00:00Z', False, x='2026-12-20'),
+    ) == [{'after': '2026-12-15', 'before': '2026-12-20'}]
+
+
+@pytest.mark.parametrize('own_capture', [False, True])
+def test_corrupt_snapshot_is_isolated_to_its_source(tmp_path, own_capture):
+    from src.collect.history import capture_coverage
+
+    earlier = snapshot('2026-12-04T06:00:00Z', True, a='2026-12-03')
+    (tmp_path / 'short_capture_0.json').write_text(json.dumps(earlier))
+    filename = ('short_capture_20261205T060000000000Z_abcd.json' if own_capture
+                else 'short_other_20261205.json')
+    (tmp_path / filename).write_text('{')
+    current = snapshot('2027-01-01T05:00:00Z', False, a='2026-12-03')
+    expected = {'window_start_reached': True, 'gaps': []}
+    if own_capture:
+        expected['problems'] = ['capture 2026-12-05: saved snapshot is unreadable']
+    assert capture_coverage(tmp_path, 'short', current, '2026-12-01', '2027-01-01') == expected
+
+
 def test_cut_off_capture_does_not_prove_the_start_of_the_month(tmp_path):
     from src.collect.history import capture_coverage
 
@@ -399,6 +529,75 @@ def test_interrupted_monthly_save_keeps_the_earlier_file(tmp_path):
         with pytest.raises(OSError):
             fetcher.save(FetchResult('monthly', '2026-12-01T06:00:00Z', []), str(tmp_path))
     assert path.read_bytes() == before
+
+
+def test_overlapping_monthly_saves_publish_complete_files(tmp_path):
+    from src.collect.fetchers.base import FetchResult
+    from src.collect.fetchers.rss import RSSFetcher
+
+    fetcher = RSSFetcher('monthly', {})
+    older = FetchResult('monthly', '2026-12-01T05:00:00Z', [])
+    newer = FetchResult('monthly', '2026-12-01T06:00:00Z', [])
+    dump = json.dump
+
+    def overlapping_dump(payload, file, **options):
+        if payload['fetched_at'] == older.fetched_at:
+            file.write('{')
+            file.flush()
+            path = fetcher.save(newer, str(tmp_path))
+            file.write('}')
+            file.flush()
+            assert json.loads(Path(path).read_text()) == newer.to_dict()
+            file.seek(0)
+            file.truncate()
+        dump(payload, file, **options)
+
+    with patch('src.collect.fetchers.base.json.dump', side_effect=overlapping_dump):
+        path = fetcher.save(older, str(tmp_path))
+    assert json.loads(Path(path).read_text()) == older.to_dict()
+
+
+def test_concurrent_ledger_updates_preserve_each_source(tmp_path):
+    from src.collect.history import record_coverage
+
+    ledger = tmp_path / '_captures.json'
+    ledger.write_text('{}')
+    first_read = Event()
+    second_started = Event()
+    second_finished = Event()
+    read_text = Path.read_text
+    coverage = {'window_start_reached': True, 'gaps': []}
+
+    def paused_read(path, *args, **kwargs):
+        contents = read_text(path, *args, **kwargs)
+        if path == ledger and not first_read.is_set():
+            first_read.set()
+            assert second_started.wait(5)
+            second_finished.wait(0.5)
+        return contents
+
+    def second_update():
+        second_started.set()
+        record_coverage(tmp_path, 'second', coverage)
+        second_finished.set()
+
+    with patch.object(Path, 'read_text', paused_read), ThreadPoolExecutor(2) as pool:
+        first = pool.submit(record_coverage, tmp_path, 'first', coverage)
+        assert first_read.wait(5)
+        second = pool.submit(second_update)
+        first.result(timeout=5)
+        second.result(timeout=5)
+    assert json.loads(ledger.read_text()) == {'first': coverage, 'second': coverage}
+
+
+def test_stale_ledger_update_preserves_recorded_gaps(tmp_path):
+    from src.collect.history import record_coverage
+
+    observed = {'after': '2026-12-03', 'before': '2026-12-05'}
+    record_coverage(tmp_path, 'short', {'window_start_reached': True, 'gaps': [observed]})
+    record_coverage(tmp_path, 'short', {'window_start_reached': True, 'gaps': []})
+    ledger = json.loads((tmp_path / '_captures.json').read_text())
+    assert ledger['short']['gaps'] == [observed]
 
 
 def test_interrupted_health_write_keeps_the_previous_report(tmp_path):

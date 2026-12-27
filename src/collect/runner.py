@@ -1,4 +1,5 @@
 import argparse
+import fcntl
 import json
 import os
 import re
@@ -124,12 +125,12 @@ def run_collect(
                 problems = [*problems, *coverage.get("problems", [])]
                 notes = [*notes, *coverage.get("notes", [])]
                 if coverage and status in ("ok", "partial"):
-                    status = ("ok" if coverage["window_start_reached"] and not coverage["gaps"]
-                              and not problems else "partial")
-                    record_coverage(month_dir, name, {
+                    coverage["gaps"] = record_coverage(month_dir, name, {
                         "window_start_reached": coverage["window_start_reached"],
                         "gaps": coverage["gaps"],
                     })
+                    status = ("ok" if coverage["window_start_reached"] and not coverage["gaps"]
+                              and not problems else "partial")
                     if coverage["gaps"]:
                         print(f"WARNING {name}: {gap_warning(coverage['gaps'])}")
             results.append(
@@ -162,7 +163,7 @@ def run_collect(
             })
 
     # Write health report
-    _write_health_report(results, month_dir, report_month, start_date, end_date)
+    _write_health_report(results, month_dir, report_month, start_date, end_date, capture=capture)
 
     return results
 
@@ -173,6 +174,8 @@ def _write_health_report(
     report_month: str | None = None,
     start_date: str | None = None,
     end_date: str | None = None,
+    *,
+    capture: bool = False,
 ):
     """Save a health report JSON summarizing source fetch results."""
     # WHY: partial coverage still collected usable items; preserve transport totals.
@@ -185,6 +188,7 @@ def _write_health_report(
     report = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "report_month": report_month,
+        **({"capture": True} if capture else {}),
         "content_window": {"start": start_date, "end_exclusive": end_date},
         "summary": {
             "total_sources": len(results),
@@ -228,11 +232,25 @@ def _write_health_report(
             for r in unavailable
         ]
 
-    report_path = os.path.join(month_dir, "_health.json")
     with tempfile.NamedTemporaryFile(mode="w", dir=month_dir, prefix="_health_",
                                      suffix=".tmp", delete=False) as f:
         json.dump(report, f, indent=2)
-    os.replace(f.name, report_path)
+    report_path = os.path.join(month_dir, "_health.json")
+    lock = os.open(month_dir, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if capture and os.path.exists(report_path):
+            with open(report_path) as existing:
+                try:
+                    capture_health = json.load(existing).get("capture") is True
+                except (AttributeError, UnicodeError, json.JSONDecodeError):
+                    capture_health = False
+            # A late local capture can target the same issue as the UTC monthly run.
+            if not capture_health:
+                report_path = os.path.join(month_dir, "_capture_health.json")
+        os.replace(f.name, report_path)
+    finally:
+        os.close(lock)
 
     return report_path
 

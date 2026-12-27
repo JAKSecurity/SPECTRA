@@ -84,8 +84,8 @@ class BaseFetcher(ABC):
         filepath = os.path.join(output_dir, filename)
         # WHY: a half-written file here stopped preparation and broke the health of
         # every captured source, so publish only complete JSON (ticket 203).
-        temporary = f"{filepath}.tmp"
-        with open(temporary, "w") as f:
+        with tempfile.NamedTemporaryFile(mode="w", dir=output_dir, prefix=f"{filename}_",
+                                         suffix=".tmp", delete=False) as f:
             json.dump(result.to_dict(), f, indent=2)
-        os.replace(temporary, filepath)
+        os.replace(f.name, filepath)
         return filepath

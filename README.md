@@ -101,9 +101,10 @@ and Friday at 06:00 local time. The Google feed retains only 20 entries. The
 schedule is documented in `docs/adr/0002-frequent-capture-for-short-feeds.md`.
 Curation, review and delivery run monthly.
 
-Manual capture: `.venv/bin/python -m src.collect.capture`. A November 10 capture
-writes to `data/sources/2026-12/` with the November content window; December
-captures feed January's issue. Each capture has a timestamp and unique suffix,
+Manual capture: `.venv/bin/python -m src.collect.capture`. The local calendar
+date selects the issue. A November 10 capture writes to `data/sources/2026-12/`
+with the November content window. December captures feed January's issue.
+Each capture has a timestamp and unique suffix,
 including repeated runs on the same day. Complete capture files are published
 atomically; interrupted writes remain ignored `.tmp` files. Monthly collection keeps its per-day
 filename. Preparation merges captured sources by source and publisher identity,
@@ -112,7 +113,9 @@ changed, then applies the existing URL deduplication.
 
 Capture writes `_captures.json` with each source's aggregate boundary and dated
 rollover gaps (retained once observed), and `_health.json` for the capture command's selected sources.
-Monthly collection replaces health with the full source list. Raw snapshots
+Monthly collection writes the full source list to `_health.json`. If a capture
+runs after monthly health has been written for the issue, it saves its own
+health to `_capture_health.json` and preserves the monthly report. Raw snapshots
 retain their own boundary evidence. For sources with capture snapshots, health
 is `ok` only if an undamaged snapshot reached before the window start and there
 are no rollover gaps or unresolved capture problems. The monthly health file
@@ -125,16 +128,19 @@ no entry (same identity and date) with the one before it, so both can hold the
 same busy day and still have lost entries between them. Snapshots taken after
 the month was covered to its end cannot add a gap.
 Counts in health and the checker describe the current fetch, while preparation
-merges retained items. Empty/undated snapshots cannot establish overlap; this
-check detects observed rollovers, not proof of every publisher article.
+merges retained items. Empty or undated snapshots cannot establish overlap. If
+one follows the last verifiable snapshot, health warns that the remaining
+coverage is unverified. The check detects observed rollovers.
 Folders without captures retain the previous health and preparation behavior.
 The read-only checker uses retained snapshots too; `--source-dir PATH` overrides
 its default issue folder without writing files.
 
-Congress.gov retries a page after transient connection failures, timeouts and
-retryable server responses. It waits one second before the second attempt and
-two seconds before the third. The page requests and waits share a three-minute
-collection budget. An exhausted request or budget is reported as an error.
+Congress.gov retries a page after transient connection failures, timeouts,
+interrupted response bodies and retryable server responses. It waits one second
+before the second attempt and two seconds before the third. The collector
+checks a shared three-minute budget between attempts. An in-flight request uses
+connection and read timeouts and can run past the budget. An exhausted request
+or budget is reported as an error.
 
 Install **after review** (these files are shipped only; no service is installed
 or started by the implementation). The service fixes `WorkingDirectory` to

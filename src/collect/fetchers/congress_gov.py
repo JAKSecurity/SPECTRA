@@ -75,7 +75,7 @@ def _request_page(params: dict, api_key: str, deadline: float) -> requests.Respo
                 "https://api.congress.gov/v3/bill", params=params,
                 headers={"X-Api-Key": api_key}, timeout=min(_REQUEST_TIMEOUT, remaining),
             )
-        except (requests.ConnectionError, requests.Timeout):
+        except (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError):
             error = "congress_gov request failed"
         except requests.RequestException:
             # WHY: the runner persists exception text; request details are private.
@@ -89,9 +89,12 @@ def _request_page(params: dict, api_key: str, deadline: float) -> requests.Respo
             error = f"congress_gov API error: HTTP {status}"
             if status not in (408, 429) and not 500 <= status < 600:
                 raise RuntimeError(error)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError("congress_gov collection time limit reached")
         if delay is None:
             raise RuntimeError(error)
-        if deadline - time.monotonic() <= delay:
+        if remaining <= delay:
             raise RuntimeError("congress_gov collection time limit reached")
         time.sleep(delay)
 

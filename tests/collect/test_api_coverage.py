@@ -155,6 +155,38 @@ def test_congress_time_budget_spans_pages_and_limits_the_request_timeout(tmp_pat
     assert health["warnings"] == ["congress_gov: congress_gov collection time limit reached"]
 
 
+def test_congress_last_retry_reports_expired_budget(tmp_path):
+    busy = reply({})
+    busy.status_code = 503
+    elapsed = iter([170.5, 173.5, 180.5])
+    now = 0
+
+    def get(*args, **kwargs):
+        nonlocal now
+        now = next(elapsed)
+        if now >= 180:
+            raise requests.Timeout()
+        return busy
+
+    with patch("src.collect.fetchers.congress_gov.time") as clock, \
+         patch("src.collect.fetchers.congress_gov.requests.get", side_effect=get) as request:
+        clock.monotonic.side_effect = lambda: now
+        results, health = collect(tmp_path, {"congress_gov": {
+            "type": "congress_gov", "api_key": "synthetic-test-placeholder"}})
+    assert request.call_count == 3
+    assert results[0]["error"] == "congress_gov collection time limit reached"
+    assert health["warnings"] == ["congress_gov: congress_gov collection time limit reached"]
+
+
+def test_congress_retries_mid_body_disconnect(tmp_path):
+    response = reply(dict(bills=[], pagination={}))
+    with patch("src.collect.fetchers.congress_gov.requests.get", side_effect=[
+        requests.exceptions.ChunkedEncodingError(), response,
+    ]) as get, patch("src.collect.fetchers.congress_gov.time.sleep"):
+        assert_saved(tmp_path, "congress_gov", [], 1, False, None, "ok")
+    assert [call.kwargs["params"]["offset"] for call in get.call_args_list] == [0, 0]
+
+
 def test_congress_empty_complete_update_window_keeps_action_boundary_unknown(tmp_path):
     with patch("src.collect.fetchers.congress_gov.requests.get",
                return_value=reply(dict(bills=[], pagination={}))):
