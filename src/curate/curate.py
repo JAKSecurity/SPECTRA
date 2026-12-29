@@ -4,6 +4,7 @@ import os
 import sys
 
 from src.collect.history import snapshot_time
+from src.files import write_atomic
 
 
 def load_items(source_dir: str) -> list:
@@ -63,6 +64,9 @@ def deduplicate(items: list) -> list:
 def prep_items(source_dir: str, output_path: str) -> list:
     """Load, deduplicate, and write prepped items for curate task."""
     items = load_items(source_dir)
+    if not items:
+        # WHY: a missing folder or a month where every source failed looked like success (ticket 204).
+        raise SystemExit(f"Error: no collected items in {source_dir}; nothing to prepare.")
     items = deduplicate(items)
 
     # Strip internal _source into a clean format for the curate task
@@ -78,9 +82,7 @@ def prep_items(source_dir: str, output_path: str) -> list:
             "source": item.get("_source", "unknown"),
         })
 
-    os.makedirs(os.path.dirname(output_path), exist_ok=True)
-    with open(output_path, "w") as f:
-        json.dump(prepped, f, indent=2)
+    write_atomic(output_path, json.dumps(prepped, indent=2))
 
     return prepped
 

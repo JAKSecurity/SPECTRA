@@ -1,5 +1,6 @@
 import os
 
+import pytest
 from reportlab.platypus import KeepTogether, Paragraph
 
 import src.render.render as render_module
@@ -122,8 +123,12 @@ class TestRenderPdf:
         monkeypatch.setattr(render_module, "SimpleDocTemplate", CapturingDocument)
         render_pdf(SAMPLE_MARKDOWN, str(tmp_path / "unused.pdf"))
 
-        grouped_items = [flowable for flowable in captured_story if isinstance(flowable, KeepTogether)]
+        grouped_items = [flowable for flowable in captured_story if isinstance(flowable, KeepTogether)
+                         and any(getattr(part, "style", None) and "ItemTitle" in part.style.name
+                                 for part in flowable._content)]
         assert len(grouped_items) == 3
+        # Every section bar travels with its first entry, never alone (ticket 204).
+        assert not any(isinstance(f, render_module.SectionHeadingFlowable) for f in captured_story)
 
     def test_creates_pdf_file(self, tmp_path):
         output_path = str(tmp_path / "test_output.pdf")
@@ -214,3 +219,19 @@ class TestNothingApprovedIsLost:
             "*Showing top 20 of 21 items by relevance.*\n\n### Story\n\nBody.\n", monkeypatch, tmp_path)
         assert texts[:3] == ["Coverage note: verified through October 31.",
                              "Showing top 20 of 21 items by relevance.", "Story"]
+
+
+def test_accents_sent_as_separate_characters_print_as_letters(capsys):
+    assert render_module._drawable("Jose\u0301") == "Jos\u00e9"
+    assert "WARNING" not in capsys.readouterr().out
+
+
+def test_failed_render_keeps_the_last_good_pdf(tmp_path, monkeypatch):
+    output = tmp_path / "issue.pdf"
+    render_pdf(SAMPLE_MARKDOWN, str(output))
+    good = output.read_bytes()
+    monkeypatch.setattr(render_module, "_page_footer", lambda *args: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        render_pdf(SAMPLE_MARKDOWN, str(output))
+    assert output.read_bytes() == good
+    assert [f.name for f in tmp_path.iterdir()] == ["issue.pdf"]

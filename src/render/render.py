@@ -1,3 +1,4 @@
+import io
 import re
 import sys
 import unicodedata
@@ -18,6 +19,8 @@ from reportlab.platypus import (
     SimpleDocTemplate,
     Spacer,
 )
+
+from src.files import write_atomic
 
 
 # --- Color palette ---
@@ -148,7 +151,8 @@ def _drawable(text: str) -> str:
     non-breaking hyphen (U+2011) is in the feeds every month.
     """
     drawn = []
-    for char in text:
+    # An accent sent as its own character (e + U+0301) has a glyph only once composed.
+    for char in unicodedata.normalize("NFC", text):
         if char.isspace() or _has_glyph(char):
             drawn.append(char)
             continue
@@ -393,7 +397,6 @@ def _page_footer(canvas, doc):
 
 def render_pdf(md_text: str, output_path: str) -> str:
     """Render SPECTRA markdown to a PDF file."""
-    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
     parsed = parse_markdown(md_text)
     st = _build_styles()
 
@@ -401,8 +404,9 @@ def render_pdf(md_text: str, output_path: str) -> str:
     margin = 0.75 * inch
     content_width = page_width - 2 * margin
 
+    pdf = io.BytesIO()
     doc = SimpleDocTemplate(
-        output_path,
+        pdf,
         pagesize=letter,
         topMargin=margin,
         bottomMargin=0.75 * inch,
@@ -433,12 +437,17 @@ def render_pdf(md_text: str, output_path: str) -> str:
             story.append(PageBreak())
 
         # Section heading — colored bar with white text
-        story.append(SectionHeadingFlowable(content_width, section_title, section_color))
-        story.append(Spacer(1, 8))
+        # WHY kept with the first entry: a bar alone at the foot of a page made its section look empty,
+        # and the December 2026 issue needed that patched by hand (ticket 204).
+        heading = [SectionHeadingFlowable(content_width, section_title, section_color), Spacer(1, 8)]
 
         for item in section["items"]:
             if "title" not in item:
-                story.extend(_body_flowables(item["body"], st["body"], st["bullet"]))
+                body = _body_flowables(item["body"], st["body"], st["bullet"])
+                if body:
+                    story.append(KeepTogether(heading + body[:1]))
+                    story.extend(body[1:])
+                    heading = []
             else:
                 title_style = (
                     st["conference_item_title"]
@@ -474,8 +483,10 @@ def render_pdf(md_text: str, output_path: str) -> str:
                 item_flowables.extend(_body_flowables(item["body"], body_style, st["bullet"]))
                 # Keep a story heading attached to its source and summary so a
                 # page break cannot leave an orphaned title at the page bottom.
-                story.append(KeepTogether(item_flowables))
+                story.append(KeepTogether(heading + item_flowables))
+                heading = []
 
+        story.extend(heading)
         story.append(Spacer(1, 12))
 
     repository_link = escape(REPOSITORY_URL, quote=True)
@@ -488,6 +499,7 @@ def render_pdf(md_text: str, output_path: str) -> str:
     )
 
     doc.build(story, onFirstPage=_page_footer, onLaterPages=_page_footer)
+    write_atomic(output_path, pdf.getvalue())
     return output_path
 
 
@@ -503,6 +515,8 @@ def main():
         md_text = f.read()
 
     print(f"SPECTRA Render — {md_path} -> {output_path}")
+    if not re.search(r"^### ", md_text, re.MULTILINE):
+        raise SystemExit(f"Error: {md_path} holds no stories; it may have been cut off. No PDF was written.")
     render_pdf(md_text, output_path)
     print(f"  Done: {output_path}")
 

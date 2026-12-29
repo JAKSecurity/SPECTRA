@@ -56,6 +56,11 @@ or incomplete answer), that reason in plain words. Web
 research may still fill content gaps, but the note stays. Options considered:
 `docs/plans/2026-10-29-short-feed-options.md`.
 
+`scripts/curate-draft.sh` writes this note itself from the issue's `_health.json`
+(ticket 204). Read it, make the wording plainer if needed, and check that it is in
+the PDF. A rebuild writes it again and drops any other hand edit to the draft. It
+does not mention a source that answered with zero items: add that by hand.
+
 ## Tech Stack
 
 - Python 3, feedparser, requests, reportlab

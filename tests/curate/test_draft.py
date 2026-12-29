@@ -1,6 +1,6 @@
 import pytest
 
-from src.curate.draft import assemble_draft, MAX_ITEMS_PER_SECTION
+from src.curate.draft import assemble_draft, coverage_note, MAX_ITEMS_PER_SECTION
 
 
 class TestAssembleDraft:
@@ -125,3 +125,44 @@ class TestAssembleDraft:
                  {"title": "Would vanish", "section": "publication", "summary": "S.", "relevance": 5}]
         with pytest.raises(ValueError, match="'Would vanish': 'publication'"):
             assemble_draft(items, month_label="APRIL 2026")
+
+
+class TestCoverageNote:
+    """The issue says what its sources missed, without anybody typing it (ticket 204)."""
+
+    HEALTH = {"content_window": {"start": "2026-12-01"}, "sources": [
+        {"source": "cisa_alerts", "status": "partial", "window_start_reached": True,
+         "gaps": [{"after": "2026-12-14", "before": "2026-12-15"}]},
+        {"source": "google_ai_blog", "status": "partial", "window_start_reached": False, "gaps": []},
+        {"source": "nextgov", "status": "ok", "window_start_reached": True, "gaps": []},
+        {"source": "federal_register", "status": "partial", "window_start_reached": True,
+         "problems": ["page 2 was cut off"]},
+        {"source": "krebs_on_security", "status": "error", "error": "secret detail"},
+        {"source": "congress_gov", "status": "unavailable"},
+    ]}
+
+    def test_every_shortfall_is_named_with_its_reason(self):
+        note = coverage_note(self.HEALTH)
+        assert "(CISA) alerts may have dropped entries from around December 14 to December 15" in note
+        assert "did not reach back to December 1: Google AI blog." in note
+        assert "incomplete answer: Federal Register." in note
+        assert "could not be read: Krebs on Security and Congress.gov." in note
+        assert "Nextgov" not in note and "secret detail" not in note
+
+    def test_gap_of_a_source_that_later_failed_is_kept(self):
+        note = coverage_note({"sources": [{"source": "cisa_alerts", "status": "error",
+                                           "gaps": [{"after": "2026-12-14", "before": "2026-12-15"}]}]})
+        assert "December 14" in note and "could not be read" in note
+
+    def test_note_sits_in_the_executive_summary(self, sample_curated_items):
+        summary = assemble_draft(sample_curated_items, "JANUARY 2027", self.HEALTH).split("\n---\n")[1]
+        assert "## Executive Summary" in summary and "- **Source coverage** - The feed for " in summary
+
+    def test_full_coverage_needs_no_note(self, sample_curated_items):
+        healthy = {"sources": [{"source": "nextgov", "status": "ok"}]}
+        assert "Source coverage" not in assemble_draft(sample_curated_items, "JANUARY 2027", healthy)
+
+
+def test_empty_issue_is_refused():
+    with pytest.raises(ValueError, match="no curated items"):
+        assemble_draft([], "JANUARY 2027")
