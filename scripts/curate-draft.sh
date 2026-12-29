@@ -41,21 +41,8 @@ if [ ! -x "$PYTHON_BIN" ]; then
     PYTHON_BIN="python3"
 fi
 
-PYTHONPATH="$PROJECT_DIR" "$PYTHON_BIN" -c "
-import json
-from src.curate.draft import assemble_draft
-
-with open('$CURATED_JSON') as f:
-    items = json.load(f)
-
-md = assemble_draft(items, '$MONTH_LABEL')
-
-with open('$DRAFT_MD', 'w') as f:
-    f.write(md)
-
-print(f'  Draft written to $DRAFT_MD')
-print(f'  {len(items)} items across sections')
-"
+PYTHONPATH="$PROJECT_DIR" "$PYTHON_BIN" -m src.curate.draft \
+    "$CURATED_JSON" "$MONTH_LABEL" "$DRAFT_MD" "data/sources/$REPORT_MONTH/_health.json"
 
 echo ""
 echo "Review the draft at: $DRAFT_MD"

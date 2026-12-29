@@ -1,5 +1,10 @@
+import json
+import os
+import sys
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+
+from src.files import write_atomic
 
 SECTION_ORDER = [
     "policy",
@@ -20,6 +25,67 @@ SECTION_TITLES = {
 }
 
 MAX_ITEMS_PER_SECTION = 20
+
+SOURCE_NAMES = {
+    "cisa_alerts": "Cybersecurity and Infrastructure Security Agency (CISA) alerts",
+    "cisa_kev": "Cybersecurity and Infrastructure Security Agency (CISA) Known Exploited Vulnerabilities catalog",
+    "congress_gov": "Congress.gov",
+    "cyberscoop": "CyberScoop",
+    "dark_reading": "Dark Reading",
+    "deepmind_blog": "Google DeepMind blog",
+    "executive_orders": "White House presidential actions",
+    "federal_register": "Federal Register",
+    "fedramp_changelog": "FedRAMP Changelog",
+    "fedramp_notices": "FedRAMP Notices",
+    "google_ai_blog": "Google AI blog",
+    "krebs_on_security": "Krebs on Security",
+    "mit_tech_review_ai": "MIT Technology Review",
+    "nextgov": "Nextgov/FCW",
+    "nist_csrc": "National Institute of Standards and Technology (NIST) Cybersecurity Insights",
+    "openai_blog": "OpenAI",
+}
+
+
+def _day(value: str) -> str:
+    day = date.fromisoformat(value[:10])
+    return f"{day:%B} {day.day}"
+
+
+def _joined(names: list) -> str:
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def coverage_note(health: dict) -> str:
+    """The issue's "Source coverage" text from its _health.json, or "" when nothing fell short.
+
+    WHY: the note was typed by hand, so rebuilding a draft dropped it and nothing said so
+    (ticket 204). Reasons stay plain; the raw problem texts stay in _health.json.
+    """
+    missing, short, cut, sentences = [], [], [], []
+    for source in health.get("sources", []):
+        name = SOURCE_NAMES.get(source["source"], source["source"].replace("_", " "))
+        status, gaps = source.get("status"), source.get("gaps") or []
+        for gap in gaps:
+            sentences.append(f"The feed for {name} may have dropped entries from around {_day(gap['after'])} "
+                             f"to {_day(gap['before'])} before they could be collected.")
+        if status in ("error", "unavailable"):
+            missing.append(name)
+        elif status == "partial":
+            if source.get("window_start_reached") is False:
+                short.append(name)
+            if source.get("problems") or source.get("page_cap_reached"):
+                cut.append(name)
+            elif not gaps and source.get("window_start_reached") is not False:
+                cut.append(name)
+    start = (health.get("content_window") or {}).get("start")
+    if short:
+        since = _day(start) if start else "the start of the month"
+        sentences.append(f"These sources did not reach back to {since}: {_joined(short)}.")
+    if cut:
+        sentences.append(f"These sources gave an incomplete answer: {_joined(cut)}.")
+    if missing:
+        sentences.append(f"These sources could not be read: {_joined(missing)}.")
+    return " ".join(sentences)
 
 
 def _first_sentence(text: str) -> str:
@@ -58,10 +124,13 @@ def _fix_encoding(text: str) -> str:
     return text
 
 
-def assemble_draft(curated_items: list, month_label: str = None) -> str:
+def assemble_draft(curated_items: list, month_label: str = None, health: dict = None) -> str:
     """Assemble curated items into a SPECTRA markdown draft."""
     if month_label is None:
         month_label = datetime.now(timezone.utc).strftime("%B %Y").upper()
+
+    if not curated_items:
+        raise ValueError("no curated items; an empty issue is not assembled")
 
     # WHY: an item under any other key used to vanish from the draft without a word.
     # The collector's own hints ("news", "publication") are easy to copy by mistake.
@@ -99,6 +168,9 @@ def assemble_draft(curated_items: list, month_label: str = None) -> str:
         first_sentence = _first_sentence(_fix_encoding(item["summary"]))
         title = _fix_encoding(item["title"])
         lines.append(f"- **{title}** - {first_sentence}")
+    note = coverage_note(health) if health else ""
+    if note:
+        lines.append(f"- **Source coverage** - {note}")
     lines.append("")
     lines.append("---")
     lines.append("")
@@ -137,3 +209,24 @@ def assemble_draft(curated_items: list, month_label: str = None) -> str:
         lines.append("")
 
     return "\n".join(lines)
+
+
+def main():
+    curated_path, month_label, draft_path, health_path = sys.argv[1:5]
+    with open(curated_path) as f:
+        items = json.load(f)
+    health = None
+    if os.path.exists(health_path):
+        with open(health_path) as f:
+            health = json.load(f)
+    else:
+        print(f"WARNING no source health at {health_path}; write the source coverage note by hand", file=sys.stderr)
+    write_atomic(draft_path, assemble_draft(items, month_label, health))
+    print(f"  Draft written to {draft_path}")
+    print(f"  {len(items)} items across sections")
+    if health:
+        print(f"  Source coverage note: {coverage_note(health) or 'none needed'}")
+
+
+if __name__ == "__main__":
+    main()
