@@ -3,7 +3,14 @@
 **Status**: In Progress  **Priority**: P1  **Type**: Bug
 **Created**: 2026-12-29
 **Capability**: C3
-**Waiting on**: Jeff's yes to merge before the January run, about midnight Eastern on December 31; check 2026-12-31
+**Waiting on**: the January issue, collected about midnight Eastern on December 31; check 2027-01-01
+
+## Live since 2026-12-29
+
+Jeff approved the merge that morning (`c06f4e9`). The monthly run uses this folder, so it was live at once.
+All 304 tests pass on `main`. To check in January: the coverage note names both sources below, without anyone writing it by hand.
+
+**Way back for the code:** `git checkout 5551d17 -- src scripts tests && git rm -q src/files.py`, then commit and push.
 
 ## Summary
 
@@ -12,7 +19,7 @@ Codex (`gpt-6.3-astra`) rehearsed the January 2027 issue on copies of the real d
 already reviews its own pages and has written the coverage note by hand each time it was due, so these are weak
 spots, not a broken issue.
 
-## Fixed on branch `claude/204-january-fixes`
+## Fixed
 
 | Find | Fix |
 |---|---|
