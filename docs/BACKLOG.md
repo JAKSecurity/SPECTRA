@@ -24,7 +24,7 @@
 | 202 | Close out frequent capture for short feeds (ADR 0002): timer verified, held branch removed, diagram regenerated | Delivered | P2 | C3 | Y |
 | 203 | Outside review: lost, misread or undisclosed source data (live since 2026-12-27; longer Congress.gov limit live since 2027-01-01) | Delivered | P1 | C3 | Y |
 | 204 | January rehearsal: coverage note written from health, no half-written drafts, section bars kept with their stories (live since 2026-12-29; checked on the January issue) | Delivered | P1 | C3 | Y |
-| 205 | CISA alerts and the Google AI blog came up short: gaps are filled from the publishers' own lists, and captures run daily | In Progress | P1 | C3 | Y |
+| 205 | CISA alerts and the Google AI blog came up short: gaps are filled from the publishers' own lists, and captures run daily | Delivered | P1 | C3 | Y |
 
 _The Codex-native monthly automation is active and produces review artifacts; external delivery remains approval-gated. Source-health detection works (warnings fire). Feed-repair tickets 001-004 delivered (003 and 004 on 2026-10-26, live-verified). Frequent capture (ADR 0002) runs Tuesday and Friday from a workstation user timer since 2026-11-09. Ticket 201 (resolution links) delivered 2026-12-22, checked against the addresses Congress.gov's API publishes. Tickets 203 (outside review fixes) and 204 (January rehearsal fixes) were checked on the January issue and delivered 2027-01-01._
 

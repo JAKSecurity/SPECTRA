@@ -1,6 +1,6 @@
 # 205: CISA's alerts and the Google AI blog came up short in January
 
-**Status**: In Progress  **Priority**: P1  **Type**: Bug
+**Status**: Delivered  **Priority**: P1  **Type**: Bug
 **Created**: 2027-01-01
 **Capability**: C3
 **Source**: Jeff, reviewing the January issue: fix the two incomplete sources first, then run it again
@@ -24,7 +24,7 @@ Both were disclosed in the issue, as designed, but nothing tried to get the entr
 - [x] Tests for each reader, for a list that no longer fits, and for the health and the issue's note.
 - [x] January's two sources read complete, and the issue is made again without the coverage line (2027-01-01).
 - [x] The daily timer is installed on the workstation (2027-01-01).
-- [ ] Merged and pushed, with Jeff's yes.
+- [x] Merged and pushed, with Jeff's yes (2027-01-01). The February issue is the first whose monthly run can use it.
 
 ## January, 2027-01-01
 
