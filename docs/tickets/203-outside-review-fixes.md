@@ -1,9 +1,9 @@
 # 203: Outside review: lost, misread or undisclosed source data
 
-**Status**: In Progress  **Priority**: P1  **Type**: Bug
+**Status**: Delivered  **Priority**: P1  **Type**: Bug
 **Created**: 2026-12-26
 **Capability**: C3
-**Waiting on**: Jeff's yes to merge `claude/203-congress-limit` before the February issue; check 2027-01-15
+**Delivered**: 2027-01-01
 
 ## Live since 2026-12-27
 
@@ -83,7 +83,7 @@ Replies, unchanged: `docs/reviews/2026-12-26-203-codex-part1-capture.md`,
 - [x] Merge `claude/203-ready` (2026-12-27, `e03683f`).
 - [x] First live capture: Tuesday 2026-12-29 at 06:00, Google AI blog included.
 - [x] January's issue discloses the CISA gap of 2026-12-14 to 2026-12-15 (checked in the PDF, 2027-01-01).
-- [ ] Merge the longer Congress.gov limit (below).
+- [x] Merge the longer Congress.gov limit (below). Jeff approved it on 2027-01-01; the February issue is the first to use it.
 - A stuck name lookup is the one wait the collection limit cannot cut; the
   system's own resolver ended it after 10 seconds in a test.
 - One unreadable file in the issue's folder still stops preparation, loudly.
