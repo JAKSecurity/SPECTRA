@@ -8,7 +8,7 @@
 |----|------|--------|-------|----------|------------|-------------|
 | C1 | Foundation | Delivered | Phase 1 | P1 |  | Python project + collect/curate/render pipeline + first test issue (sources, dedup, markdown→PDF, scheduled task wiring) |
 | C2 | Full source coverage | Delivered | Phase 2 | P1 | C1 | Federal Register, Congress.gov, CISA KEV, AI vendor/news feeds, Executive Orders, FedRAMP, The Record, RSS hygiene, monthly cadence |
-| C3 | Automation & polish | In Progress | Phase 3 | P2 | C2 | Branded PDF template, relevance scoring + keyword tuning, source health monitoring with empty-source warnings |
+| C3 | Automation & polish | Delivered | Phase 3 | P2 | C2 | Branded PDF template, relevance scoring + keyword tuning, source health monitoring with empty-source warnings |
 | C4 | Integration | Delivered | Phase 4 | P1 | C3 | projects.yaml + briefing integration, scheduled monthly run, email + Discord delivery, Brain entry, TELOS Live Pulse |
 
 ## Active
