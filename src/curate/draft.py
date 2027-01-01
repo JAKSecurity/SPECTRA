@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import sys
 from collections import defaultdict
 from datetime import date, datetime, timezone
@@ -96,9 +97,11 @@ def _first_sentence(text: str) -> str:
         "U.K.": "U<dot>K<dot>",
         "e.g.": "e<dot>g<dot>",
         "i.e.": "i<dot>e<dot>",
+        "H.R. ": "H<dot>R<dot> ",
     }
     for original, placeholder in replacements.items():
         protected = protected.replace(original, placeholder)
+    protected = re.sub(r"\bS\. (?=\d)", "S<dot> ", protected)  # A Senate bill: S. 6088.
     first = protected.split(". ", 1)[0].replace("<dot>", ".")
     return first if first.endswith(".") else first + "."
 

@@ -9,9 +9,10 @@ from datetime import date, datetime, timezone
 
 import yaml
 
+from .archive import missing_entries
 from .fetchers import get_fetcher
-from .fetchers.base import FetchResult
-from .history import capture_coverage, gap_warning, record_coverage
+from .fetchers.base import BaseFetcher, FetchResult
+from .history import capture_coverage, gap_warning, record_coverage, source_snapshots
 
 
 def load_config(config_path: str) -> dict:
@@ -55,6 +56,48 @@ def _fetch(fetcher, core: bool):
             pass
         time.sleep(1)
     return fetcher.fetch()
+
+
+def _captured_source(month_dir, name, source_config, current, problems, path, start, end, *, capture=False):
+    """Judge a captured source on all its captures: (status, coverage, problems, notes).
+
+    When the month is over and still short, the publisher's own list fills it in (ADR 0003).
+    """
+    notes = list(current.get("notes", []))
+
+    def judge():
+        coverage = capture_coverage(month_dir, name, dict(current, capture=capture), start, end, current_path=path) or {}
+        if not coverage or current["status"] not in ("ok", "partial"):
+            return coverage, current["status"]
+        coverage["gaps"] = record_coverage(month_dir, name, {
+            key: coverage[key] for key in ("window_start_reached", "gaps", "recovered") if key in coverage
+        })
+        whole = coverage["window_start_reached"] and not (coverage["gaps"] or problems or coverage.get("problems"))
+        return coverage, "ok" if whole else "partial"
+
+    coverage, status = judge()
+    over = datetime.now(timezone.utc).date().isoformat() >= end
+    if status == "partial" and not capture and over and source_config.get("archive"):
+        try:
+            snapshots, _ = source_snapshots(month_dir, name)
+            have = {item["url"] for snapshot in snapshots for item in snapshot["items"] if start <= item["published"] < end}
+            items, listed = missing_entries(source_config["archive"], start, end, have, source_config.get("category_hint", "news"))
+            _Archive(name, source_config).save(FetchResult(
+                name, datetime.now(timezone.utc).isoformat(), items,
+                archive={"start": start, "end": end, "listed": listed, "added": len(items)},
+            ), month_dir, capture=True)
+            coverage, status = judge()
+        except Exception as error:
+            # The month stays partial, and the issue says so.
+            notes.append(f"the publisher's own list could not fill the gap ({type(error).__name__})")
+    return status, coverage, [*problems, *coverage.get("problems", [])], [*notes, *coverage.get("notes", [])]
+
+
+class _Archive(BaseFetcher):
+    """Only to publish a file the way a capture does."""
+
+    def fetch(self):
+        raise NotImplementedError
 
 
 def run_collect(
@@ -118,21 +161,12 @@ def run_collect(
             problems = [] if status == "error" else result.problems
             notes = result.notes
             if source_config.get("capture"):
-                coverage = capture_coverage(
-                    month_dir, name, dict(result.to_dict(), capture=capture),
-                    start_date, end_date, current_path=filepath,
-                ) or {}
-                problems = [*problems, *coverage.get("problems", [])]
-                notes = [*notes, *coverage.get("notes", [])]
-                if coverage and status in ("ok", "partial"):
-                    coverage["gaps"] = record_coverage(month_dir, name, {
-                        "window_start_reached": coverage["window_start_reached"],
-                        "gaps": coverage["gaps"],
-                    })
-                    status = ("ok" if coverage["window_start_reached"] and not coverage["gaps"]
-                              and not problems else "partial")
-                    if coverage["gaps"]:
-                        print(f"WARNING {name}: {gap_warning(coverage['gaps'])}")
+                status, coverage, problems, notes = _captured_source(
+                    month_dir, name, source_config, result.to_dict(), problems, filepath,
+                    start_date, end_date, capture=capture,
+                )
+                if coverage.get("gaps") and status in ("ok", "partial"):
+                    print(f"WARNING {name}: {gap_warning(coverage['gaps'])}")
             results.append(
                 {
                     "source": name,
@@ -165,6 +199,34 @@ def run_collect(
     # Write health report
     _write_health_report(results, month_dir, report_month, start_date, end_date, capture=capture)
 
+    return results
+
+
+def repair_month(config_path: str, output_base: str, report_month: str) -> list:
+    """Fill a finished month's short sources from the publishers' lists, without fetching the feeds again.
+
+    WHY: a feed has moved on by then, and collecting again would lose what its last fetch still held.
+    """
+    sources = load_config(config_path)["sources"]
+    start, end = report_window(report_month)
+    month_dir = os.path.join(output_base, report_month)
+    with open(os.path.join(month_dir, "_health.json")) as f:
+        results = json.load(f)["sources"]
+    for entry in results:
+        config = sources.get(entry["source"], {})
+        if entry["status"] != "partial" or not (config.get("capture") and config.get("archive")):
+            continue
+        path = os.path.join(month_dir, os.path.basename(entry["file"]))
+        with open(path) as f:
+            snapshot = json.load(f)
+        status, coverage, problems, notes = _captured_source(
+            month_dir, entry["source"], config, snapshot, snapshot.get("problems", []), path, start, end)
+        entry.update(status=status, window_start_reached=coverage.get("window_start_reached", entry["window_start_reached"]),
+                     gaps=coverage.get("gaps", []), problems=problems, notes=notes)
+        for key in ("problems", "notes"):
+            if not entry[key]:
+                del entry[key]
+    _write_health_report(results, month_dir, report_month, start, end)
     return results
 
 

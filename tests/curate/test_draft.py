@@ -1,6 +1,6 @@
 import pytest
 
-from src.curate.draft import assemble_draft, coverage_note, MAX_ITEMS_PER_SECTION
+from src.curate.draft import _first_sentence, assemble_draft, coverage_note, MAX_ITEMS_PER_SECTION
 
 
 class TestAssembleDraft:
@@ -34,6 +34,10 @@ class TestAssembleDraft:
         md = assemble_draft(sample_curated_items, month_label="APRIL 2026")
         assert "## Executive Summary" in md
         assert "CISA Releases Emergency Directive" in md
+
+    def test_executive_summary_keeps_bill_numbers_whole(self):
+        for first in ("The president signed H.R. 1520 on December 12.", "The House passed S. 6088 on December 21."):
+            assert _first_sentence(first + " It takes effect at once.") == first
 
     def test_executive_summary_preserves_dotted_abbreviations(self):
         items = [{

@@ -6,8 +6,9 @@ AI-generated monthly cybersecurity policy digest for DoD/federal practitioners.
 
 - **Public/unclassified sources only** -- no classified or CUI
 - **Monthly cadence** -- the report is monthly; policy doesn't move fast enough to justify more.
-  Four short-history feeds are captured twice a week between runs when the shipped user timer is installed
-  (`docs/adr/0002-frequent-capture-for-short-feeds.md`, Jeff 2026-10-31).
+  Four short-history feeds are captured every morning between runs when the shipped user timer is installed
+  (`docs/adr/0002-frequent-capture-for-short-feeds.md`). If CISA or the Google AI blog is still short after the month,
+  the monthly run fills it from the publisher's own list (`docs/adr/0003-fill-feed-gaps-from-the-publisher.md`, Jeff 2027-01-01).
 
 ## Pipeline
 
@@ -60,6 +61,8 @@ research may still fill content gaps, but the note stays. Options considered:
 (ticket 204). Read it, make the wording plainer if needed, and check that it is in
 the PDF. A rebuild writes it again and drops any other hand edit to the draft. It
 does not mention a source that answered with zero items: add that by hand.
+Leave the health file's `notes` out of the issue: a gap made good from the publisher's own list is no longer a
+gap, and Dark Reading's undated entry is an advertisement for its own event (205, 2027-01-01).
 
 ## Tech Stack
 

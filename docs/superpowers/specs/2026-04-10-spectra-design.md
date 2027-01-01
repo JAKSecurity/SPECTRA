@@ -50,7 +50,8 @@ SPECTRA is a monthly PDF digest with seven sections. Each section is limited to 
 
 Updated 2026-10-31 per `docs/adr/0002-frequent-capture-for-short-feeds.md`:
 Krebs replaces The Record; The Verge feed is removed. CISA advisories, Nextgov
-and Dark Reading also have twice-weekly capture, feeding the next issue's
+and Dark Reading also have frequent capture (daily since 2027-01-01,
+`docs/adr/0003-fill-feed-gaps-from-the-publisher.md`), feeding the next issue's
 content window. The report remains monthly. See `README.md` for retention,
 coverage rules and the user timer installation procedure. Apply only after
 the November issue exists; dated implementation counts below describe history.

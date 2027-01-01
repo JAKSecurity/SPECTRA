@@ -93,12 +93,12 @@ Source status is `ok` when no coverage shortfall is reported, `partial` when the
 A source is also `partial` when its answer was incomplete: a page that is malformed, cut off or not a feed, or fewer distinct records than the publisher's own count. `problems` lists the reasons and the warnings repeat them. If the first page is unusable the source is an `error`; if a later page is, the good pages are kept. `notes` holds remarks that are not coverage gaps, such as entries without a publication date that were left out.
 Existing summary totals retain successful collections, including partial sources and their items, while separate `partial` and `unavailable` counts and warnings expose coverage gaps; unavailable sources are excluded from empty-source and item totals.
 
-### Twice-weekly Short-feed Capture
+### Daily Short-feed Capture
 
 Capture Cybersecurity and Infrastructure Security Agency (CISA) advisories,
-Nextgov, Dark Reading and the Google artificial intelligence (AI) blog on Tuesday
-and Friday at 06:00 local time. The Google feed retains only 20 entries. The
-schedule is documented in `docs/adr/0002-frequent-capture-for-short-feeds.md`.
+Nextgov, Dark Reading and the Google artificial intelligence (AI) blog every
+day at 06:00 local time. The Google feed retains only 20 entries. The
+schedule is documented in `docs/adr/0003-fill-feed-gaps-from-the-publisher.md`.
 Curation, review and delivery run monthly.
 
 Manual capture: `.venv/bin/python -m src.collect.capture`. The local calendar
@@ -127,6 +127,19 @@ A gap is reported when a snapshot no longer reaches the window start and shares
 no entry (same identity and date) with the one before it, so both can hold the
 same busy day and still have lost entries between them. Snapshots taken after
 the month was covered to its end cannot add a gap.
+
+For CISA and the Google AI blog (`archive:` in the configuration), the monthly run
+fills such a gap itself once the month is over. It reads the publisher's own list,
+saves the missing entries as one more capture file, and the source is then `ok`,
+with a note saying what was made good. If the list cannot be read, or does not match
+what was captured, the source stays `partial` and the issue says so. A CISA repair
+takes two to four minutes, because its robots file asks for a minute between pages.
+To repair a month that is already collected, without fetching its feeds again:
+
+```bash
+.venv/bin/python -m src.collect.repair --report-month 2027-01
+```
+
 Counts in health and the checker describe the current fetch, while preparation
 merges retained items. Empty or undated snapshots cannot establish overlap. If
 one follows the last verifiable snapshot, health warns that the remaining

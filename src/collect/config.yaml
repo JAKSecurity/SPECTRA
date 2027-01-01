@@ -14,6 +14,7 @@ sources:
 
   cisa_alerts:
     capture: true
+    archive: cisa  # Fills a month the captures left short, from CISA's own lists (docs/adr/0003).
     core: true  # Retry once after one second on error or empty report window.
     type: rss
     url: "https://www.cisa.gov/cybersecurity-advisories/all.xml"
@@ -63,6 +64,7 @@ sources:
 
   google_ai_blog:
     capture: true  # The feed retains only 20 entries.
+    archive: google_ai  # Fills a month the captures left short, from the blog's sitemap (docs/adr/0003).
     type: rss
     url: "https://blog.google/technology/ai/rss/"
     category_hint: ai

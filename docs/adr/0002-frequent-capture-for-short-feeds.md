@@ -1,6 +1,7 @@
 # Frequent capture for short-history feeds
 
-Date: 2026-10-31. Decided by Jeff.
+Date: 2026-10-31. Decided by Jeff. The cadence and the rejected archive integrations were changed by
+`docs/adr/0003-fill-feed-gaps-from-the-publisher.md` (2027-01-01).
 
 ## Context
 

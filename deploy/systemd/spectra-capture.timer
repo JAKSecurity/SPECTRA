@@ -1,8 +1,8 @@
 [Unit]
-Description=Capture SPECTRA short feeds Tuesday and Friday mornings
+Description=Capture SPECTRA short feeds every morning
 
 [Timer]
-OnCalendar=Tue,Fri *-*-* 06:00:00
+OnCalendar=*-*-* 06:00:00
 Persistent=true
 
 [Install]

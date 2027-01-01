@@ -41,6 +41,8 @@ class FetchResult:
     problems: List[str] = field(default_factory=list)
     # Worth a health warning, but not a coverage gap.
     notes: List[str] = field(default_factory=list)
+    # Set on what the publisher's own list added to a month (src/collect/archive.py): start, end, listed, added.
+    archive: dict | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -53,6 +55,7 @@ class FetchResult:
             "window_start_reached": self.window_start_reached,
             **({"problems": self.problems} if self.problems else {}),
             **({"notes": self.notes} if self.notes else {}),
+            **({"archive": self.archive} if self.archive else {}),
         }
 
 

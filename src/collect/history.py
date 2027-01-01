@@ -50,6 +50,11 @@ def capture_coverage(month_dir, source, current, start, end, *, current_path=Non
     snapshots.append(current)
     if not unreadable and not any(s.get("capture") for s in snapshots):
         return None
+    # What the publisher's own list added holds only the missing entries, so it says nothing about rollovers; that the
+    # whole month was checked against that list, once the month was over, closes every gap below (ADR 0003).
+    checked = [s["archive"] for s in snapshots if s.get("archive") and s["archive"]["start"] <= start and s["archive"]["end"] >= end
+               and datetime.fromtimestamp(snapshot_time(s), timezone.utc).date().isoformat() >= end]
+    snapshots = [s for s in snapshots if not s.get("archive")]
     snapshots.sort(key=snapshot_time)
     # WHY: a cut-off page may show the oldest entries and still miss some in between.
     def complete(snapshot):
@@ -119,6 +124,12 @@ def capture_coverage(month_dir, source, current, start, end, *, current_path=Non
                         "newest": max((day for _, day in entries), default=max(start, fetched))}
     if undated is not None:
         problems.append(undated)
+    if checked:
+        short = [*([gap_warning(gaps)] if gaps else []), *(["feed did not reach the start of the month"] if latest_complete is None else []), *problems]
+        if short:
+            added = sum(c["added"] for c in checked)
+            notes.append(f"{'; '.join(short)}: made good from the publisher's own list ({added} entries added, {checked[-1]['listed']} listed)")
+        return {"window_start_reached": True, "gaps": [], "recovered": gaps, **({"notes": list(dict.fromkeys(notes))} if notes else {})}
     return {
         "window_start_reached": latest_complete is not None,
         "gaps": gaps,
@@ -138,10 +149,11 @@ def record_coverage(month_dir, source, coverage):
         fcntl.flock(lock, fcntl.LOCK_EX)
         ledger = json.loads(path.read_text()) if path.exists() else {}
         gaps = list(ledger.get(source, {}).get("gaps", []))
-        gaps.extend(gap for gap in coverage["gaps"] if gap not in gaps)
-        ledger[source] = {**coverage, "gaps": gaps}
+        gaps.extend(gap for gap in [*coverage["gaps"], *coverage.get("recovered", [])] if gap not in gaps)
+        ledger[source] = {"window_start_reached": coverage["window_start_reached"], "gaps": gaps}
         with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, prefix="_captures_",
                                          suffix=".tmp", delete=False) as temporary:
             json.dump(ledger, temporary, indent=2)
         Path(temporary.name).replace(path)
-    return gaps
+    # The ledger keeps every rollover it saw; one made good since is no longer a gap in the month.
+    return [] if "recovered" in coverage else gaps
