@@ -3,7 +3,7 @@
 **Status**: In Progress  **Priority**: P1  **Type**: Bug
 **Created**: 2026-12-26
 **Capability**: C3
-**Waiting on**: the January issue, collected about midnight Eastern on December 31; check 2027-01-01
+**Waiting on**: Jeff's yes to merge `claude/203-congress-limit` before the February issue; check 2027-01-15
 
 ## Live since 2026-12-27
 
@@ -81,10 +81,10 @@ Replies, unchanged: `docs/reviews/2026-12-26-203-codex-part1-capture.md`,
 ## Open
 
 - [x] Merge `claude/203-ready` (2026-12-27, `e03683f`).
-- [ ] Look at the first live capture, Tuesday 2026-12-29 after 06:00.
-- [ ] January's issue must disclose a real CISA gap: entries between 2026-12-14
-      and 2026-12-15 rolled off its 30-entry feed between two captures.
-- A stuck name lookup is the one wait the three-minute limit cannot cut; the
+- [x] First live capture: Tuesday 2026-12-29 at 06:00, Google AI blog included.
+- [x] January's issue discloses the CISA gap of 2026-12-14 to 2026-12-15 (checked in the PDF, 2027-01-01).
+- [ ] Merge the longer Congress.gov limit (below).
+- A stuck name lookup is the one wait the collection limit cannot cut; the
   system's own resolver ended it after 10 seconds in a test.
 - One unreadable file in the issue's folder still stops preparation, loudly.
   Files are published whole, so this needs outside damage.
@@ -100,3 +100,16 @@ Replies, unchanged: `docs/reviews/2026-12-26-203-codex-part1-capture.md`,
 - Claude fixed the tenth: an answer that trickled in ran 8 seconds against a
   1-second limit; it now stops at 1.0, encrypted or not. Gemini found two faults
   in the first version, both fixed (`docs/reviews/2026-12-27-203-gemini-time-limit.md`).
+
+## Added on 2027-01-01: the three-minute limit was too short
+
+The January issue lost Congress.gov: "collection time limit reached". Congress.gov answers a page that was asked
+for recently in under half a second, but a page nobody has asked for takes much longer. Timed 15 minutes later, the
+first 15 of 20 pages took 0.4 seconds each, and the last five took 17 to 58 seconds. Most likely those 15 are the ones the
+failed run had already fetched, so a first read of the month needs five minutes or more. The December 26 check
+had been tried several times, which hid this.
+
+- The limit is now 15 minutes, and one page may take 60 seconds instead of 30.
+- New test: 20 slow pages are read to the end. It fails on the old limit.
+- What January lost: three bills introduced and sent to committee (S 5981, HR 11575, S 6075). None is the significant
+  movement the issue covers, and its coverage note says Congress.gov timed out.

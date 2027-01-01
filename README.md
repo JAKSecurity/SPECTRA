@@ -138,7 +138,7 @@ its default issue folder without writing files.
 Congress.gov retries a page after transient connection failures, timeouts,
 interrupted response bodies and retryable server responses. It waits one second
 before the second attempt and two seconds before the third. All pages
-and attempts share a three-minute budget, and a request still running when it
+and attempts share a 15-minute budget, and a request still running when it
 ends is cut off, even if data is still arriving. An exhausted request or budget
 is reported as an error.
 

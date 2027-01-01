@@ -15,8 +15,10 @@ from .rss import _strip_html
 
 logger = logging.getLogger(__name__)
 
-_RUN_TIMEOUT = 180
-_REQUEST_TIMEOUT = 30
+# WHY: a page nobody asked for recently takes 17 to 58 seconds, and a month is about 20 pages.
+# Three minutes lost the whole source for the January 2027 issue (203).
+_RUN_TIMEOUT = 900
+_REQUEST_TIMEOUT = 60
 _RETRY_DELAYS = (1, 2)
 
 _MEASURE_PATHS = {

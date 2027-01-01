@@ -141,6 +141,26 @@ def test_congress_reports_request_failure_in_health(tmp_path, status, attempts):
     assert not list((tmp_path / "sources/2026-11").glob("congress_gov_*.json"))
 
 
+def test_congress_reads_a_slow_month_to_the_end(tmp_path):
+    """January 2027: 20 pages, the slow ones up to a minute each, were cut off at three minutes."""
+    now = 0
+
+    def get(*args, **kwargs):
+        nonlocal now
+        now += 35
+        page = kwargs["params"]["offset"] // 250
+        return reply(dict(bills=[], pagination={"next": "unused"} if page < 19 else {}))
+
+    with patch("src.collect.fetchers.congress_gov.time") as clock, \
+         patch("src.collect.fetchers.congress_gov.requests.get", side_effect=get):
+        clock.monotonic.side_effect = lambda: now
+        results, health = collect(tmp_path, {"congress_gov": {
+            "type": "congress_gov", "api_key": "synthetic-test-placeholder"}})
+    assert (results[0]["status"], results[0]["pages_fetched"]) == ("ok", 20)
+    assert health["summary"]["failed"] == 0
+
+
+@patch("src.collect.fetchers.congress_gov._RUN_TIMEOUT", 180)
 def test_congress_time_budget_spans_pages_and_limits_the_request_timeout(tmp_path):
     first = reply(dict(bills=[], pagination={"next": "unused"}))
     with patch("src.collect.fetchers.congress_gov.time", create=True) as clock, \
@@ -151,12 +171,13 @@ def test_congress_time_budget_spans_pages_and_limits_the_request_timeout(tmp_pat
         clock.monotonic.side_effect = [0, 0, 178, 178, 179.5]
         results, health = collect(tmp_path, {"congress_gov": {
             "type": "congress_gov", "api_key": "synthetic-test-placeholder"}})
-    assert [call.kwargs["timeout"] for call in get.call_args_list] == [30, 2]
+    assert [call.kwargs["timeout"] for call in get.call_args_list] == [60, 2]
     clock.sleep.assert_not_called()
     assert results[0]["status"] == "error"
     assert health["warnings"] == ["congress_gov: congress_gov collection time limit reached"]
 
 
+@patch("src.collect.fetchers.congress_gov._RUN_TIMEOUT", 180)
 def test_congress_last_retry_reports_expired_budget(tmp_path):
     busy = reply({})
     busy.status_code = 503

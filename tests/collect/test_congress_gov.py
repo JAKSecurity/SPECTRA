@@ -237,7 +237,7 @@ def test_well_formed_key_preserves_request_result_and_messages(caplog, capsys):
         "https://api.congress.gov/v3/bill",
         params={"format": "json", "limit": 250, "offset": 0,
                 "fromDateTime": "2026-03-01T00:00:00Z", "toDateTime": "2026-05-01T00:00:00Z"},
-        headers={"X-Api-Key": "FAKE-KEY-123"}, timeout=30,
+        headers={"X-Api-Key": "FAKE-KEY-123"}, timeout=60,
     )
     assert result.status == "ok"
     assert [item.title for item in result.items] == [

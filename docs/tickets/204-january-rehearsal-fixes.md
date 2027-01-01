@@ -1,14 +1,15 @@
 # 204: January rehearsal: what a dry run of the issue turned up
 
-**Status**: In Progress  **Priority**: P1  **Type**: Bug
+**Status**: Delivered  **Priority**: P1  **Type**: Bug
 **Created**: 2026-12-29
 **Capability**: C3
-**Waiting on**: the January issue, collected about midnight Eastern on December 31; check 2027-01-01
+**Delivered**: 2027-01-01
 
 ## Live since 2026-12-29
 
 Jeff approved the merge that morning (`c06f4e9`). The monthly run uses this folder, so it was live at once.
-All 304 tests pass on `main`. To check in January: the coverage note names both sources below, without anyone writing it by hand.
+All 304 tests pass on `main`. Checked on the January issue (2027-01-01): the generated note named both sources below and the
+missing Congress.gov, and it is in the PDF. All seven pages are clean.
 
 **Way back for the code:** `git checkout 5551d17 -- src scripts tests && git rm -q src/files.py`, then commit and push.
 
