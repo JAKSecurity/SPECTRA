@@ -111,5 +111,7 @@ had been tried several times, which hid this.
 
 - The limit is now 15 minutes, and one page may take 60 seconds instead of 30.
 - New test: 20 slow pages are read to the end. It fails on the old limit.
+- Tried on the real November records, read-only: 13 pages in 348 seconds, nothing missing. Two pages gave no answer
+  in 60 seconds and came on the second try. At that pace a 20-page month needs about nine minutes.
 - What January lost: three bills introduced and sent to committee (S 5981, HR 11575, S 6075). None is the significant
   movement the issue covers, and its coverage note says Congress.gov timed out.
